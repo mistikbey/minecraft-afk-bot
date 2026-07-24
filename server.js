@@ -15,9 +15,9 @@ const CONFIG = {
   password: 'salakmustafa',     // Şifre
   auth: 'offline',
   
-  // AFK DÜŞMEME MESAJI (4 dakikada bir yavaşça atar)
+  // AFK DÜŞMEME MESAJI (5 dakikada bir çok yavaşça atar)
   autoChatMsg: '/is go',
-  autoChatInterval: 240000      // 240000 ms = 4 Dakika
+  autoChatInterval: 300000      // 300000 ms = 5 Dakika
 };
 
 let bot = null;
@@ -54,42 +54,42 @@ function startBot() {
   });
 
   bot.on('spawn', () => {
-    console.log(`[${CONFIG.username}] Oyuna girdi! Yavaş komut dizisi başladı...`);
-    sendToWeb(`[Sistem] Oyuna girildi! Anti-Spam korumalı yavaş giriş yapılıyor...`);
+    console.log(`[${CONFIG.username}] Oyuna girdi! Ultra yavaş mod başladı...`);
+    sendToWeb(`[Sistem] Oyuna girildi! Anti-Spam için komutlar 12'şer saniye arayla atılacak...`);
 
-    // 1. Adım: 4. saniyede /login
+    // 1. Adım: 5. saniyede /login
     setTimeout(() => {
       if (bot) {
         bot.chat(`/login ${CONFIG.password}`);
         sendToWeb(`[Oto-Komut] /login atıldı.`);
       }
-    }, 4000);
+    }, 5000);
 
-    // 2. Adım: 10. saniyede /skyblock (6 saniye sonra)
+    // 2. Adım: 17. saniyede /skyblock (12 saniye mola)
     setTimeout(() => {
       if (bot) {
         bot.chat('/skyblock');
         sendToWeb(`[Oto-Komut] /skyblock atıldı.`);
       }
-    }, 10000);
+    }, 17000);
 
-    // 3. Adım: 16. saniyede /is join (6 saniye sonra)
+    // 3. Adım: 29. saniyede /is join (12 saniye mola)
     setTimeout(() => {
       if (bot) {
         bot.chat('/is join');
         sendToWeb(`[Oto-Komut] /is join atıldı.`);
       }
-    }, 16000);
+    }, 29000);
 
-    // 4. Adım: 22. saniyede /is go (6 saniye sonra)
+    // 4. Adım: 41. saniyede /is go (12 saniye mola)
     setTimeout(() => {
       if (bot) {
         bot.chat('/is go');
         sendToWeb(`[Oto-Komut] /is go atıldı.`);
       }
-    }, 22000);
+    }, 41000);
 
-    // OTO AFK KORUMASI (4 dakikada bir tek komut)
+    // OTO AFK KORUMASI (5 dakikada bir tek komut)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
       if (bot && bot.entity) {
@@ -108,9 +108,9 @@ function startBot() {
   });
 
   bot.on('end', () => {
-    sendToWeb(`[Sistem] Bağlantı koptu! 15 saniye sonra tekrar girilecek...`);
+    sendToWeb(`[Sistem] Bağlantı koptu! Güvenlik için 20 saniye sonra tekrar girilecek...`);
     if (chatTimer) clearInterval(chatTimer);
-    setTimeout(startBot, 15000);
+    setTimeout(startBot, 20000);
   });
 
   bot.on('error', (err) => {
