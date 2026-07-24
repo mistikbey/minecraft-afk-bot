@@ -6,24 +6,46 @@ app.use(express.json());
 app.use(express.static('public'));
 
 // ===================================================
-// BURA SENİN BİLGİLERİN (SİTEYE GİRMEDEN OTOMATİK BAĞLANIR)
+// SUNUCU VE BOT AYARLARIN
 // ===================================================
 const CONFIG = {
-  host: 'play.ornek.com',      // Sunucu IP adresini yaz
-  port: 25565,                 // Port (Varsayılan: 25565)
+  host: 'play.ornek.com',      // Sunucu IP adresin
+  port: 25565,                 // Port
   username: 'AFK_Botun',       // Botun kullanıcı adı
   auth: 'offline',             // 'offline' veya 'microsoft'
   
   // OTO CHAT AYARLARI:
-  autoChatMsg: 'AFK Bot aktif!', // Chate yazılacak mesaj
-  autoChatInterval: 180000     // Kaç milisaniyede bir yazsın? (180000 ms = 3 dakika)
+  autoChatMsg: 'AFK Bot aktif!', // Otomatik mesaj
+  autoChatInterval: 180000     // 3 dakikada bir (milisaniye)
 };
 
 let bot = null;
 let chatTimer = null;
+let webClients = []; // Web sitesine bagli olan kullanicilar
+
+// Web sitesine canlı chat akışı (SSE)
+app.get('/api/chat-stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  webClients.push(res);
+
+  req.on('close', () => {
+    webClients = webClients.filter(client => client !== res);
+  });
+});
+
+// Web sitesine mesaj gönderme fonksiyonu
+function sendToWeb(message) {
+  webClients.forEach(client => {
+    client.write(`data: ${JSON.stringify(message)}\n\n`);
+  });
+}
 
 function startBot() {
-  console.log(`[${CONFIG.username}] Sunucuya bağlanılıyor... (${CONFIG.host})`);
+  console.log(`[${CONFIG.username}] Sunucuya bağlanılıyor...`);
+  sendToWeb(`[Sistem] Sunucuya bağlanılıyor: ${CONFIG.host}`);
 
   bot = mineflayer.createBot({
     host: CONFIG.host,
@@ -32,51 +54,44 @@ function startBot() {
     auth: CONFIG.auth
   });
 
-  // Oyuna Başarıyla Girince
   bot.on('spawn', () => {
-    console.log(`[${CONFIG.username}] Oyuna başarıyla girdi ve AFK!`);
+    console.log(`[${CONFIG.username}] Oyuna girdi!`);
+    sendToWeb(`[Sistem] Oyuna başarıyla girildi! Bot AFK modunda.`);
 
-    // Eski zamanlayıcı varsa temizle
     if (chatTimer) clearInterval(chatTimer);
-
-    // OTO CHAT: Belirlenen sürede bir chate mesaj atar
     chatTimer = setInterval(() => {
       if (bot && bot.entity) {
         bot.chat(CONFIG.autoChatMsg);
-        console.log(`[Oto-Chat] Mesaj atıldı: ${CONFIG.autoChatMsg}`);
       }
     }, CONFIG.autoChatInterval);
   });
 
-  // Bağlantı Koparsa Veya Atılırsa (OTOMATİK TEKRAR BAĞLANMA)
-  bot.on('end', () => {
-    console.log('Bağlantı koptu! 10 saniye sonra otomatik tekrar bağlanılıyor...');
-    if (chatTimer) clearInterval(chatTimer);
-    setTimeout(startBot, 10000); // 10 saniye sonra tekrar dene
+  // OYUNDAKİ TÜM CHAT VE SUNUCU MESAJLARINI YAKALA
+  bot.on('message', (jsonMsg) => {
+    const text = jsonMsg.toString().trim();
+    if (text) {
+      console.log(`[MC] ${text}`);
+      sendToWeb(text); // Web sitesine gönder
+    }
   });
 
-  // Hata Alınırsa
+  bot.on('end', () => {
+    sendToWeb(`[Sistem] Bağlantı koptu! 10 saniye sonra tekrar denecek...`);
+    if (chatTimer) clearInterval(chatTimer);
+    setTimeout(startBot, 10000);
+  });
+
   bot.on('error', (err) => {
-    console.error('Bot Hatası:', err.message);
+    sendToWeb(`[Hata] ${err.message}`);
     if (chatTimer) clearInterval(chatTimer);
   });
 }
 
-// UptimeRobot'un siteyi uyanık tutması için canlılık kontrolü
-app.get('/ping', (req, res) => {
-  res.send('Bot canlı ve çalışıyor!');
-});
-
-// Manuel başlatmak isteyenler için API (Yine de çalışır)
-app.post('/api/start-bot', (req, res) => {
-  startBot();
-  res.json({ message: 'Bot başlatma isteği alındı!' });
-});
+// UptimeRobot için canlılık kontrolü
+app.get('/ping', (req, res) => res.send('Bot canlı!'));
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Web Sunucusu Aktif: ${PORT}`);
-  
-  // SUNUCU AÇILDIĞI AN SEN HİÇBİR ŞEY YAPMADAN BOTU BAŞLATIR!
   startBot();
 });
