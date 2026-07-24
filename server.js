@@ -9,19 +9,20 @@ app.use(express.static('public'));
 // SUNUCU VE BOT AYARLARIN
 // ===================================================
 const CONFIG = {
-  host: 'tm.knightnw.com',      // Sunucu IP
-  port: 25565,                  // Port
-  username: 'mistikhanim',      // Botun nicki
-  password: 'salakmustafa',     // Şifre
+  host: 'tm.knightnw.com',
+  port: 25565,
+  username: 'mistikhanim',
+  password: 'salakmustafa',
   auth: 'offline',
+  version: '1.21.7',             // Sürüm 1.21.7 olarak sabitlendi
   
-  // AFK DÜŞMEME MESAJI (5 dakikada bir çok yavaşça atar)
   autoChatMsg: '/is go',
-  autoChatInterval: 300000      // 300000 ms = 5 Dakika
+  autoChatInterval: 300000      // 5 Dakika
 };
 
 let bot = null;
 let chatTimer = null;
+let moveTimer = null;
 let webClients = [];
 
 app.get('/api/chat-stream', (req, res) => {
@@ -43,19 +44,19 @@ function sendToWeb(message) {
 }
 
 function startBot() {
-  console.log(`[${CONFIG.username}] Sunucuya bağlanılıyor: ${CONFIG.host}`);
-  sendToWeb(`[Sistem] Sunucuya bağlanılıyor: ${CONFIG.host}`);
+  console.log(`[${CONFIG.username}] Sunucuya bağlanılıyor (${CONFIG.version}): ${CONFIG.host}`);
+  sendToWeb(`[Sistem] Sunucuya 1.21.7 sürümüyle bağlanılıyor: ${CONFIG.host}`);
 
   bot = mineflayer.createBot({
     host: CONFIG.host,
     port: parseInt(CONFIG.port),
     username: CONFIG.username,
-    auth: CONFIG.auth
+    auth: CONFIG.auth,
+    version: CONFIG.version
   });
 
   bot.on('spawn', () => {
-    console.log(`[${CONFIG.username}] Oyuna girdi! Ultra yavaş mod başladı...`);
-    sendToWeb(`[Sistem] Oyuna girildi! Anti-Spam için komutlar 12'şer saniye arayla atılacak...`);
+    sendToWeb(`[Sistem] 1.21.7 ile oyuna girildi! Komutlar başlatılıyor...`);
 
     // 1. Adım: 5. saniyede /login
     setTimeout(() => {
@@ -65,7 +66,7 @@ function startBot() {
       }
     }, 5000);
 
-    // 2. Adım: 17. saniyede /skyblock (12 saniye mola)
+    // 2. Adım: 17. saniyede /skyblock
     setTimeout(() => {
       if (bot) {
         bot.chat('/skyblock');
@@ -73,7 +74,7 @@ function startBot() {
       }
     }, 17000);
 
-    // 3. Adım: 29. saniyede /is join (12 saniye mola)
+    // 3. Adım: 29. saniyede /is join
     setTimeout(() => {
       if (bot) {
         bot.chat('/is join');
@@ -81,7 +82,7 @@ function startBot() {
       }
     }, 29000);
 
-    // 4. Adım: 41. saniyede /is go (12 saniye mola)
+    // 4. Adım: 41. saniyede /is go
     setTimeout(() => {
       if (bot) {
         bot.chat('/is go');
@@ -89,7 +90,7 @@ function startBot() {
       }
     }, 41000);
 
-    // OTO AFK KORUMASI (5 dakikada bir tek komut)
+    // OTO AFK MESAJI (5 dakikada bir)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
       if (bot && bot.entity) {
@@ -97,25 +98,49 @@ function startBot() {
         sendToWeb(`[Oto-Chat] AFK Yenileme: ${CONFIG.autoChatMsg}`);
       }
     }, CONFIG.autoChatInterval);
+
+    // FİZİKSEL ANTİ-AFK (15 saniyede bir hafif hareket)
+    if (moveTimer) clearInterval(moveTimer);
+    moveTimer = setInterval(() => {
+      if (bot && bot.entity) {
+        bot.setControlState('jump', true);
+        setTimeout(() => { if (bot) bot.setControlState('jump', false); }, 500);
+        
+        const yaw = bot.entity.yaw + 0.5;
+        const pitch = bot.entity.pitch;
+        bot.look(yaw, pitch, true);
+      }
+    }, 15000);
   });
 
+  // CHAT MESAJLARI
   bot.on('message', (jsonMsg) => {
     const text = jsonMsg.toString().trim();
     if (text) {
-      console.log(`[MC] ${text}`);
       sendToWeb(text);
     }
   });
 
+  // SUNUCU BOTU ATARSA NEDENİNİ WEB EKRANINA YAZDIR
+  bot.on('kicked', (reason) => {
+    let kickReason = reason;
+    try {
+      kickReason = typeof reason === 'string' ? reason : JSON.stringify(reason);
+    } catch (e) {}
+    sendToWeb(`[ATILDI / KICK] Sunucu nedeni: ${kickReason}`);
+  });
+
   bot.on('end', () => {
-    sendToWeb(`[Sistem] Bağlantı koptu! Güvenlik için 20 saniye sonra tekrar girilecek...`);
+    sendToWeb(`[Sistem] Bağlantı koptu! 20 saniye sonra tekrar denecek...`);
     if (chatTimer) clearInterval(chatTimer);
+    if (moveTimer) clearInterval(moveTimer);
     setTimeout(startBot, 20000);
   });
 
   bot.on('error', (err) => {
     sendToWeb(`[Hata] ${err.message}`);
     if (chatTimer) clearInterval(chatTimer);
+    if (moveTimer) clearInterval(moveTimer);
   });
 }
 
