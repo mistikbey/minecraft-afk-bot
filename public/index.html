@@ -2,99 +2,91 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <title>Minecraft AFK Client</title>
+  <title>Minecraft AFK Client & Canlı Chat</title>
   <style>
     body {
-      font-family: sans-serif;
-      background-color: #1e1e2e;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #11111b;
       color: #cdd6f4;
       display: flex;
       justify-content: center;
       align-items: center;
-      height: 100vh;
+      min-height: 100vh;
       margin: 0;
-    }
-    .card {
-      background: #313244;
-      padding: 25px;
-      border-radius: 10px;
-      width: 320px;
-    }
-    h2 { text-align: center; color: #a6e3a1; margin-top: 0; }
-    .group { margin-bottom: 15px; }
-    label { display: block; margin-bottom: 5px; }
-    input, select {
-      width: 100%;
-      padding: 10px;
-      border-radius: 5px;
-      border: 1px solid #45475a;
-      background: #181825;
-      color: #cdd6f4;
+      padding: 20px;
       box-sizing: border-box;
     }
-    button {
+    .card {
+      background: #1e1e2e;
+      padding: 20px;
+      border-radius: 12px;
       width: 100%;
-      padding: 10px;
-      background-color: #a6e3a1;
-      border: none;
-      color: #11111b;
-      font-weight: bold;
-      border-radius: 5px;
-      cursor: pointer;
+      max-width: 500px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+      border: 1px solid #313244;
     }
-    #status { margin-top: 15px; text-align: center; font-size: 0.9em; }
+    h2 {
+      text-align: center;
+      color: #a6e3a1;
+      margin-top: 0;
+      font-size: 1.4em;
+    }
+    #chat-box {
+      background-color: #181825;
+      border: 1px solid #45475a;
+      border-radius: 8px;
+      height: 350px;
+      padding: 12px;
+      overflow-y: auto;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 0.9em;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .msg {
+      word-break: break-word;
+      line-height: 1.4;
+      border-bottom: 1px solid #28293d;
+      padding-bottom: 4px;
+    }
+    .system { color: #f9e2af; font-weight: bold; }
+    .error { color: #f38ba8; font-weight: bold; }
   </style>
 </head>
 <body>
+
   <div class="card">
-    <h2>AFK Bot Paneli</h2>
-    <form id="botForm">
-      <div class="group">
-        <label>Sunucu IP:</label>
-        <input type="text" id="host" placeholder="play.ornek.com" required>
-      </div>
-      <div class="group">
-        <label>Port:</label>
-        <input type="number" id="port" value="25565">
-      </div>
-      <div class="group">
-        <label>Kullanıcı Adı:</label>
-        <input type="text" id="username" placeholder="Steve" required>
-      </div>
-      <div class="group">
-        <label>Giriş Türü:</label>
-        <select id="auth">
-          <option value="offline">Offline (Crack)</option>
-          <option value="microsoft">Microsoft</option>
-        </select>
-      </div>
-      <button type="submit">Sunucuya Gir & AFK Ol</button>
-    </form>
-    <div id="status"></div>
+    <h2>🎮 Minecraft Canlı Chat & Bot Status</h2>
+    <div id="chat-box">
+      <div class="msg system">[Sistem] Canlı chat bağlantısı kuruluyor...</div>
+    </div>
   </div>
+
   <script>
-    document.getElementById('botForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const statusDiv = document.getElementById('status');
-      statusDiv.innerText = "İstek gönderiliyor...";
-      const payload = {
-        host: document.getElementById('host').value,
-        port: document.getElementById('port').value,
-        username: document.getElementById('username').value,
-        auth: document.getElementById('auth').value
-      };
-      try {
-        const res = await fetch('/api/start-bot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        statusDiv.innerText = data.message || data.error;
-      } catch (err) {
-        statusDiv.innerText = "Hata oluştu.";
+    const chatBox = document.getElementById('chat-box');
+
+    // Sunucudan gelen canlı chat akışını dinle
+    const eventSource = new EventSource('/api/chat-stream');
+
+    eventSource.onmessage = function(event) {
+      const msgText = JSON.parse(event.data);
+      
+      const msgElement = document.createElement('div');
+      msgElement.className = 'msg';
+
+      if (msgText.startsWith('[Sistem]')) {
+        msgElement.classList.add('system');
+      } else if (msgText.startsWith('[Hata]')) {
+        msgElement.classList.add('error');
       }
-    });
+
+      msgElement.textContent = msgText;
+      chatBox.appendChild(msgElement);
+
+      // Chat kutusunu otomatik olarak en aşağı kaydır
+      chatBox.scrollTop = chatBox.scrollHeight;
+    };
   </script>
 </body>
 </html>
