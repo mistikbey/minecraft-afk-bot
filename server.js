@@ -14,7 +14,7 @@ const CONFIG = {
   username: 'mistikhanim',
   password: 'salakmustafa',
   auth: 'offline',
-  version: false,                // 'false' yapılarak sunucu sürümü otomatik algılatılır (Paket hatasını çözer)
+  version: '1.20.1',             // Paket hatasını önlemek için 1.20.1 olarak sabitlendi
   
   autoChatMsg: '/is go',
   autoChatInterval: 300000      // 5 Dakika
@@ -44,8 +44,8 @@ function sendToWeb(message) {
 }
 
 function startBot() {
-  console.log(`[${CONFIG.username}] Sunucuya bağlanılıyor: ${CONFIG.host}`);
-  sendToWeb(`[Sistem] Sunucuya otomatik sürüm tespitiyle bağlanılıyor: ${CONFIG.host}`);
+  console.log(`[${CONFIG.username}] Sunucuya 1.20.1 sürümüyle bağlanılıyor: ${CONFIG.host}`);
+  sendToWeb(`[Sistem] Sunucuya 1.20.1 sürümüyle bağlanılıyor: ${CONFIG.host}`);
 
   bot = mineflayer.createBot({
     host: CONFIG.host,
@@ -56,7 +56,7 @@ function startBot() {
   });
 
   bot.on('spawn', () => {
-    sendToWeb(`[Sistem] Oyuna başarıyla girildi! Komutlar başlatılıyor...`);
+    sendToWeb(`[Sistem] Oyuna başarıyla girildi! Yavaş komutlar başlatılıyor...`);
 
     // 1. Adım: 5. saniyede /login
     setTimeout(() => {
@@ -99,7 +99,7 @@ function startBot() {
       }
     }, CONFIG.autoChatInterval);
 
-    // FİZİKSEL ANTİ-AFK
+    // FİZİKSEL ANTİ-AFK (15 saniyede bir hafif hareket)
     if (moveTimer) clearInterval(moveTimer);
     moveTimer = setInterval(() => {
       if (bot && bot.entity) {
@@ -121,7 +121,7 @@ function startBot() {
     }
   });
 
-  // SUNUCU ATARSA NEDENİNİ YAZDIR
+  // SUNUCU ATARSA NEDENİNİ EKRANA YAZDIR
   bot.on('kicked', (reason) => {
     let kickReason = reason;
     try {
