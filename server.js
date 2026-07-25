@@ -8,6 +8,9 @@ app.use(express.static('public'));
 const bots = {}; 
 let webClients = [];
 
+// Bekleme Fonksiyonu
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
 // SSE - Canlı Chat Akışı
 app.get('/api/chat-stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -56,7 +59,6 @@ function createBotInstance(config) {
   bot.on('spawn', () => {
     sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları yürütülüyor...`, 'system');
 
-    // Komut Zamanlamaları
     if (password) {
       setTimeout(() => { if (bots[username]?.bot) bot.chat(`/login ${password}`); }, 4000);
     }
@@ -64,7 +66,6 @@ function createBotInstance(config) {
     setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
     setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
 
-    // Oto AFK Chat (3 dakikada bir)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
       if (bots[username]?.bot && autoChatMsg) {
@@ -75,7 +76,6 @@ function createBotInstance(config) {
       }
     }, 180000);
 
-    // Fiziksel Anti-AFK (15 saniyede bir)
     if (moveTimer) clearInterval(moveTimer);
     moveTimer = setInterval(() => {
       if (bots[username]?.bot && bot.entity) {
@@ -105,7 +105,6 @@ function createBotInstance(config) {
     if (moveTimer) clearInterval(moveTimer);
     delete bots[username];
 
-    // Otomatik Tekrar Bağlanma
     setTimeout(() => {
       if (!bots[username]) {
         createBotInstance(config);
@@ -121,7 +120,7 @@ function createBotInstance(config) {
   return { success: true };
 }
 
-// Otomatik İlk Botu Başlat
+// Varsayılan Bot
 createBotInstance({
   username: 'mistikhanim',
   password: 'salakmustafa',
@@ -161,6 +160,13 @@ app.post('/api/drop-item', async (req, res) => {
   const { username, slot } = req.body;
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
+
+    // Arayüz/GUI menüsü açıksa kapat
+    if (botInstance.currentWindow) {
+      try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
+      await sleep(300);
+    }
+
     const item = botInstance.inventory.items().find(i => i.slot === slot);
     if (!item) return res.status(400).json({ error: 'Eşya bulunamadı!' });
 
@@ -169,7 +175,14 @@ app.post('/api/drop-item', async (req, res) => {
       sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
       res.json({ success: true });
     } catch (err) {
-      res.status(500).json({ error: 'Eşya atılamadı: ' + err.message });
+      try {
+        // Alternatif drop yöntemi (Mode 4 = Drop Ctrl+Q)
+        await botInstance.clickWindow(slot, 1, 4);
+        sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
+        res.json({ success: true });
+      } catch (err2) {
+        res.status(500).json({ error: 'Eşya atılamadı: ' + err2.message });
+      }
     }
   } else {
     res.status(400).json({ error: 'Bot aktif değil!' });
@@ -181,12 +194,24 @@ app.post('/api/drop-all', async (req, res) => {
   const { username } = req.body;
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
+
+    // Arayüz/GUI menüsü açıksa kapat
+    if (botInstance.currentWindow) {
+      try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
+      await sleep(300);
+    }
+
     const items = botInstance.inventory.items();
     if (items.length === 0) return res.json({ success: true, message: 'Envanter zaten boş!' });
 
     try {
       for (const item of items) {
-        await botInstance.tossStack(item);
+        try {
+          await botInstance.tossStack(item);
+        } catch (e) {
+          await botInstance.clickWindow(item.slot, 1, 4);
+        }
+        await sleep(350); // Sunucu korumasına takılmamak için 350ms bekleme
       }
       sendToWeb(username, `[Envanter] Tüm eşyalar yere atıldı!`, 'system');
       res.json({ success: true });
