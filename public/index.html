@@ -21,14 +21,17 @@
       padding: 20px;
       border-radius: 12px;
       width: 100%;
-      max-width: 500px;
+      max-width: 550px;
       box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
       border: 1px solid #313244;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
     }
     h2 {
       text-align: center;
       color: #a6e3a1;
-      margin-top: 0;
+      margin: 0;
       font-size: 1.4em;
     }
     #chat-box {
@@ -52,6 +55,38 @@
     }
     .system { color: #f9e2af; font-weight: bold; }
     .error { color: #f38ba8; font-weight: bold; }
+    .user-sent { color: #89b4fa; font-weight: bold; }
+    
+    .input-container {
+      display: flex;
+      gap: 10px;
+    }
+    #message-input {
+      flex: 1;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid #45475a;
+      background-color: #181825;
+      color: #cdd6f4;
+      font-size: 0.95em;
+      outline: none;
+    }
+    #message-input:focus {
+      border-color: #89b4fa;
+    }
+    #send-btn {
+      padding: 10px 20px;
+      border-radius: 6px;
+      border: none;
+      background-color: #a6e3a1;
+      color: #11111b;
+      font-weight: bold;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    #send-btn:hover {
+      background-color: #94e2d5;
+    }
   </style>
 </head>
 <body>
@@ -61,10 +96,17 @@
     <div id="chat-box">
       <div class="msg system">[Sistem] Canlı chat bağlantısı kuruluyor...</div>
     </div>
+
+    <div class="input-container">
+      <input type="text" id="message-input" placeholder="Mesaj veya komut yazın (Örn: /is go)..." />
+      <button id="send-btn">Gönder</button>
+    </div>
   </div>
 
   <script>
     const chatBox = document.getElementById('chat-box');
+    const messageInput = document.getElementById('message-input');
+    const sendBtn = document.getElementById('send-btn');
 
     // Sunucudan gelen canlı chat akışını dinle
     const eventSource = new EventSource('/api/chat-stream');
@@ -77,8 +119,10 @@
 
       if (msgText.startsWith('[Sistem]')) {
         msgElement.classList.add('system');
-      } else if (msgText.startsWith('[Hata]')) {
+      } else if (msgText.startsWith('[Hata]') || msgText.startsWith('[ATILDI / KICK]')) {
         msgElement.classList.add('error');
+      } else if (msgText.startsWith('[Siteden Gönderildi]')) {
+        msgElement.classList.add('user-sent');
       }
 
       msgElement.textContent = msgText;
@@ -87,6 +131,37 @@
       // Chat kutusunu otomatik olarak en aşağı kaydır
       chatBox.scrollTop = chatBox.scrollHeight;
     };
+
+    // Web arayüzünden mesajı sunucuya gönder
+    async function sendMessage() {
+      const message = messageInput.value.trim();
+      if (!message) return;
+
+      try {
+        const response = await fetch('/api/send-chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: message })
+        });
+
+        if (response.ok) {
+          messageInput.value = '';
+        } else {
+          const data = await response.json();
+          alert(data.error || 'Mesaj gönderilemedi!');
+        }
+      } catch (err) {
+        alert('Sunucuyla bağlantı hatası!');
+      }
+    }
+
+    sendBtn.addEventListener('click', sendMessage);
+
+    messageInput.addEventListener('keypress', function(e) {
+      if (e.key === 'Enter') {
+        sendMessage();
+      }
+    });
   </script>
 </body>
 </html>
