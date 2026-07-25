@@ -14,10 +14,10 @@ const CONFIG = {
   username: 'mistikhanim',
   password: 'salakmustafa',
   auth: 'offline',
-  version: '1.20.1',             // Paket hatasını önlemek için 1.20.1 olarak sabitlendi
+  version: '1.20.1',             // Paket uyumu için 1.20.1
   
   autoChatMsg: '/is go',
-  autoChatInterval: 300000      // 5 Dakika
+  autoChatInterval: 180000      // 3 Dakikada bir (AFK kalmamak için en güvenli süre)
 };
 
 let bot = null;
@@ -43,9 +43,28 @@ function sendToWeb(message) {
   });
 }
 
+// WEB SİTESİNDEN OYUNA MESAJ / KOMUT GÖNDERME ENDPOINTI
+app.post('/api/send-chat', (req, res) => {
+  const { message } = req.body;
+  if (bot && message) {
+    try {
+      bot.chat(message);
+      sendToWeb(`[Siteden Gönderildi]: ${message}`);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  } else {
+    res.status(400).json({ error: 'Bot henüz oyunda değil!' });
+  }
+});
+
 function startBot() {
   console.log(`[${CONFIG.username}] Sunucuya 1.20.1 sürümüyle bağlanılıyor: ${CONFIG.host}`);
   sendToWeb(`[Sistem] Sunucuya 1.20.1 sürümüyle bağlanılıyor: ${CONFIG.host}`);
+
+  if (chatTimer) clearInterval(chatTimer);
+  if (moveTimer) clearInterval(moveTimer);
 
   bot = mineflayer.createBot({
     host: CONFIG.host,
@@ -56,7 +75,7 @@ function startBot() {
   });
 
   bot.on('spawn', () => {
-    sendToWeb(`[Sistem] Oyuna başarıyla girildi! Yavaş komutlar başlatılıyor...`);
+    sendToWeb(`[Sistem] Oyuna başarıyla girildi! Komutlar başlatılıyor...`);
 
     // 1. Adım: 5. saniyede /login
     setTimeout(() => {
@@ -90,12 +109,16 @@ function startBot() {
       }
     }, 41000);
 
-    // OTO AFK MESAJI (5 dakikada bir)
+    // OTO AFK MESAJI (3 dakikada bir kesintisiz çalışır)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
-      if (bot && bot.entity) {
-        bot.chat(CONFIG.autoChatMsg);
-        sendToWeb(`[Oto-Chat] AFK Yenileme: ${CONFIG.autoChatMsg}`);
+      if (bot) {
+        try {
+          bot.chat(CONFIG.autoChatMsg);
+          sendToWeb(`[Oto-Chat] AFK Yenileme: ${CONFIG.autoChatMsg}`);
+        } catch (e) {
+          console.log('Oto chat hatası:', e);
+        }
       }
     }, CONFIG.autoChatInterval);
 
@@ -121,7 +144,6 @@ function startBot() {
     }
   });
 
-  // SUNUCU ATARSA NEDENİNİ EKRANA YAZDIR
   bot.on('kicked', (reason) => {
     let kickReason = reason;
     try {
