@@ -30,36 +30,44 @@ function sendToWeb(botName, message, type = 'normal') {
 function createBotInstance(config) {
   const { username, host, port, password, version, autoChatMsg } = config;
 
-  if (bots[username]) {
+  if (bots[username] && bots[username].bot) {
     return { success: false, message: 'Bu kullanıcı adıyla zaten çalışan bir bot var!' };
   }
 
   sendToWeb(username, `[Sistem] Sunucuya bağlanılıyor: ${host}`, 'system');
 
-  const bot = mineflayer.createBot({
-    host: host || 'tm.knightnw.com',
-    port: parseInt(port) || 25565,
-    username: username,
-    auth: 'offline',
-    version: version || '1.20.1'
-  });
+  let bot;
+  try {
+    bot = mineflayer.createBot({
+      host: host || 'tm.knightnw.com',
+      port: parseInt(port) || 25565,
+      username: username,
+      auth: 'offline',
+      version: version || '1.20.1'
+    });
+  } catch (err) {
+    sendToWeb(username, `[Hata] Bot başlatılamadı: ${err.message}`, 'error');
+    return { success: false, message: err.message };
+  }
 
   let chatTimer = null;
   let moveTimer = null;
 
   bot.on('spawn', () => {
-    sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları başlatılıyor...`, 'system');
+    sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları yürütülüyor...`, 'system');
 
+    // Komut Zamanlamaları
     if (password) {
-      setTimeout(() => { if (bots[username]) bot.chat(`/login ${password}`); }, 5000);
+      setTimeout(() => { if (bots[username]?.bot) bot.chat(`/login ${password}`); }, 4000);
     }
-    setTimeout(() => { if (bots[username]) bot.chat('/skyblock'); }, 17000);
-    setTimeout(() => { if (bots[username]) bot.chat('/is join'); }, 29000);
-    setTimeout(() => { if (bots[username]) bot.chat('/is go'); }, 41000);
+    setTimeout(() => { if (bots[username]?.bot) bot.chat('/skyblock'); }, 15000);
+    setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
+    setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
 
+    // Oto AFK Chat (3 dakikada bir)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
-      if (bots[username] && autoChatMsg) {
+      if (bots[username]?.bot && autoChatMsg) {
         try {
           bot.chat(autoChatMsg);
           sendToWeb(username, `[Oto-Chat] AFK Yenileme: ${autoChatMsg}`, 'system');
@@ -67,11 +75,12 @@ function createBotInstance(config) {
       }
     }, 180000);
 
+    // Fiziksel Anti-AFK (15 saniyede bir)
     if (moveTimer) clearInterval(moveTimer);
     moveTimer = setInterval(() => {
-      if (bots[username] && bot.entity) {
+      if (bots[username]?.bot && bot.entity) {
         bot.setControlState('jump', true);
-        setTimeout(() => { if (bots[username] && bot) bot.setControlState('jump', false); }, 500);
+        setTimeout(() => { if (bots[username]?.bot) bot.setControlState('jump', false); }, 500);
         const yaw = (bot.entity.yaw || 0) + 0.5;
         bot.look(yaw, bot.entity.pitch || 0, true);
       }
@@ -91,9 +100,17 @@ function createBotInstance(config) {
   });
 
   bot.on('end', () => {
-    sendToWeb(username, `[Sistem] Bağlantı koptu!`, 'error');
+    sendToWeb(username, `[Sistem] Bağlantı koptu! 10 saniye sonra tekrar bağlanılacak...`, 'error');
     if (chatTimer) clearInterval(chatTimer);
     if (moveTimer) clearInterval(moveTimer);
+    delete bots[username];
+
+    // Otomatik Tekrar Bağlanma
+    setTimeout(() => {
+      if (!bots[username]) {
+        createBotInstance(config);
+      }
+    }, 10000);
   });
 
   bot.on('error', (err) => {
@@ -104,7 +121,7 @@ function createBotInstance(config) {
   return { success: true };
 }
 
-// Varsayılan Bot
+// Otomatik İlk Botu Başlat
 createBotInstance({
   username: 'mistikhanim',
   password: 'salakmustafa',
@@ -119,7 +136,7 @@ app.get('/api/bots', (req, res) => {
   res.json(list);
 });
 
-// API: Bot Envanteri Getir
+// API: Envanteri Getir
 app.get('/api/inventory/:username', (req, res) => {
   const { username } = req.params;
   if (bots[username] && bots[username].bot) {
@@ -130,12 +147,54 @@ app.get('/api/inventory/:username', (req, res) => {
     const items = botInstance.inventory.items().map(item => ({
       slot: item.slot,
       name: item.name,
-      displayName: item.displayName,
+      displayName: item.displayName || item.name,
       count: item.count
     }));
     res.json({ success: true, items });
   } else {
-    res.status(404).json({ error: 'Bot bulunamadı veya oyunda değil!' });
+    res.status(404).json({ error: 'Bot oyunda veya aktif değil!' });
+  }
+});
+
+// API: Tek Eşya At
+app.post('/api/drop-item', async (req, res) => {
+  const { username, slot } = req.body;
+  if (bots[username] && bots[username].bot) {
+    const botInstance = bots[username].bot;
+    const item = botInstance.inventory.items().find(i => i.slot === slot);
+    if (!item) return res.status(400).json({ error: 'Eşya bulunamadı!' });
+
+    try {
+      await botInstance.tossStack(item);
+      sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: 'Eşya atılamadı: ' + err.message });
+    }
+  } else {
+    res.status(400).json({ error: 'Bot aktif değil!' });
+  }
+});
+
+// API: Tüm Envanteri Yere At
+app.post('/api/drop-all', async (req, res) => {
+  const { username } = req.body;
+  if (bots[username] && bots[username].bot) {
+    const botInstance = bots[username].bot;
+    const items = botInstance.inventory.items();
+    if (items.length === 0) return res.json({ success: true, message: 'Envanter zaten boş!' });
+
+    try {
+      for (const item of items) {
+        await botInstance.tossStack(item);
+      }
+      sendToWeb(username, `[Envanter] Tüm eşyalar yere atıldı!`, 'system');
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: 'Eşyalar atılırken hata: ' + err.message });
+    }
+  } else {
+    res.status(400).json({ error: 'Bot aktif değil!' });
   }
 });
 
