@@ -5,7 +5,6 @@ const app = express();
 app.use(express.json());
 app.use(express.static('public'));
 
-// Aktif botların tutulduğu hafıza
 const bots = {}; 
 let webClients = [];
 
@@ -28,7 +27,6 @@ function sendToWeb(botName, message, type = 'normal') {
   });
 }
 
-// Bot Oluşturma Fonksiyonu
 function createBotInstance(config) {
   const { username, host, port, password, version, autoChatMsg } = config;
 
@@ -52,7 +50,6 @@ function createBotInstance(config) {
   bot.on('spawn', () => {
     sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları başlatılıyor...`, 'system');
 
-    // Giriş Komut Dizisi
     if (password) {
       setTimeout(() => { if (bots[username]) bot.chat(`/login ${password}`); }, 5000);
     }
@@ -60,7 +57,6 @@ function createBotInstance(config) {
     setTimeout(() => { if (bots[username]) bot.chat('/is join'); }, 29000);
     setTimeout(() => { if (bots[username]) bot.chat('/is go'); }, 41000);
 
-    // Oto AFK Chat (3 dakikada bir)
     if (chatTimer) clearInterval(chatTimer);
     chatTimer = setInterval(() => {
       if (bots[username] && autoChatMsg) {
@@ -71,7 +67,6 @@ function createBotInstance(config) {
       }
     }, 180000);
 
-    // Fiziksel Anti-AFK (15 saniyede bir)
     if (moveTimer) clearInterval(moveTimer);
     moveTimer = setInterval(() => {
       if (bots[username] && bot.entity) {
@@ -109,7 +104,7 @@ function createBotInstance(config) {
   return { success: true };
 }
 
-// Varsayılan Botu Başlat
+// Varsayılan Bot
 createBotInstance({
   username: 'mistikhanim',
   password: 'salakmustafa',
@@ -119,13 +114,31 @@ createBotInstance({
   autoChatMsg: '/is go'
 });
 
-// API: Aktif Bot Listesi
 app.get('/api/bots', (req, res) => {
   const list = Object.keys(bots).map(name => ({ username: name }));
   res.json(list);
 });
 
-// API: Yeni Bot Ekleme
+// API: Bot Envanteri Getir
+app.get('/api/inventory/:username', (req, res) => {
+  const { username } = req.params;
+  if (bots[username] && bots[username].bot) {
+    const botInstance = bots[username].bot;
+    if (!botInstance.inventory) {
+      return res.status(400).json({ error: 'Envanter henüz yüklenemedi!' });
+    }
+    const items = botInstance.inventory.items().map(item => ({
+      slot: item.slot,
+      name: item.name,
+      displayName: item.displayName,
+      count: item.count
+    }));
+    res.json({ success: true, items });
+  } else {
+    res.status(404).json({ error: 'Bot bulunamadı veya oyunda değil!' });
+  }
+});
+
 app.post('/api/add-bot', (req, res) => {
   const { username, password, host, port, version, autoChatMsg } = req.body;
   if (!username) {
@@ -148,7 +161,6 @@ app.post('/api/add-bot', (req, res) => {
   }
 });
 
-// API: Bot Kapatma
 app.post('/api/remove-bot', (req, res) => {
   const { username } = req.body;
   if (bots[username]) {
@@ -165,7 +177,6 @@ app.post('/api/remove-bot', (req, res) => {
   }
 });
 
-// API: Seçili Boptan Mesaj Gönderme
 app.post('/api/send-chat', (req, res) => {
   const { username, message } = req.body;
   if (bots[username] && bots[username].bot) {
