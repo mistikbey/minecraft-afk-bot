@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <title>Minecraft AFK Client & Canlı Chat</title>
+  <title>Multi-Bot Minecraft Kontrol Paneli</title>
   <style>
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -16,33 +16,37 @@
       padding: 20px;
       box-sizing: border-box;
     }
+    .container {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      width: 100%;
+      max-width: 650px;
+    }
     .card {
       background: #1e1e2e;
       padding: 20px;
       border-radius: 12px;
-      width: 100%;
-      max-width: 550px;
       box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
       border: 1px solid #313244;
       display: flex;
       flex-direction: column;
-      gap: 15px;
+      gap: 12px;
     }
-    h2 {
+    h2, h3 {
       text-align: center;
       color: #a6e3a1;
       margin: 0;
-      font-size: 1.4em;
     }
     #chat-box {
       background-color: #181825;
       border: 1px solid #45475a;
       border-radius: 8px;
-      height: 350px;
+      height: 320px;
       padding: 12px;
       overflow-y: auto;
       font-family: 'Courier New', Courier, monospace;
-      font-size: 0.9em;
+      font-size: 0.88em;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -53,113 +57,204 @@
       border-bottom: 1px solid #28293d;
       padding-bottom: 4px;
     }
-    .system { color: #f9e2af; font-weight: bold; }
+    .bot-tag {
+      background: #45475a;
+      color: #f5e0dc;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.85em;
+      font-weight: bold;
+      margin-right: 6px;
+    }
+    .system { color: #f9e2af; }
     .error { color: #f38ba8; font-weight: bold; }
     .user-sent { color: #89b4fa; font-weight: bold; }
     
-    .input-container {
+    .row {
       display: flex;
       gap: 10px;
     }
-    #message-input {
-      flex: 1;
-      padding: 10px 14px;
+    input, select, button {
+      padding: 10px;
       border-radius: 6px;
       border: 1px solid #45475a;
       background-color: #181825;
       color: #cdd6f4;
-      font-size: 0.95em;
+      font-size: 0.9em;
       outline: none;
     }
-    #message-input:focus {
+    input:focus, select:focus {
       border-color: #89b4fa;
     }
-    #send-btn {
-      padding: 10px 20px;
-      border-radius: 6px;
-      border: none;
+    button {
       background-color: #a6e3a1;
       color: #11111b;
       font-weight: bold;
       cursor: pointer;
-      transition: background 0.2s;
+      border: none;
     }
-    #send-btn:hover {
-      background-color: #94e2d5;
+    button:hover { background-color: #94e2d5; }
+    .btn-danger { background-color: #f38ba8; color: #11111b; }
+    .btn-danger:hover { background-color: #eba0ac; }
+    
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
     }
   </style>
 </head>
 <body>
 
-  <div class="card">
-    <h2>🎮 Minecraft Canlı Chat & Bot Status</h2>
-    <div id="chat-box">
-      <div class="msg system">[Sistem] Canlı chat bağlantısı kuruluyor...</div>
+  <div class="container">
+    <!-- CANLI CHAT PANELİ -->
+    <div class="card">
+      <h2>🤖 Multi-Bot Canlı Chat Paneli</h2>
+      <div id="chat-box">
+        <div class="msg system">[Sistem] Canlı chat akışı başlatıldı...</div>
+      </div>
+
+      <!-- MESAJ GÖNDERME KISMI -->
+      <div class="row">
+        <select id="active-bot-select" style="width: 140px;">
+          <option value="">Bot Seç...</option>
+        </select>
+        <input type="text" id="message-input" style="flex: 1;" placeholder="Mesaj/Komut yazın (/is go vb.)..." />
+        <button id="send-btn">Gönder</button>
+      </div>
     </div>
 
-    <div class="input-container">
-      <input type="text" id="message-input" placeholder="Mesaj veya komut yazın (Örn: /is go)..." />
-      <button id="send-btn">Gönder</button>
+    <!-- YENİ BOT EKLEME / ÇIKARMA PANELİ -->
+    <div class="card">
+      <h3>➕ Siteden Yeni Bot Ekle</h3>
+      <div class="form-grid">
+        <input type="text" id="new-username" placeholder="Bot Kullanıcı Adı (Zorunlu)" />
+        <input type="password" id="new-password" placeholder="Şifre (/login için)" />
+        <input type="text" id="new-host" value="tm.knightnw.com" placeholder="Sunucu IP" />
+        <input type="text" id="new-autochat" value="/is go" placeholder="Oto AFK Komutu" />
+      </div>
+      <div class="row">
+        <button id="add-bot-btn" style="flex: 1;">Botu Oyuna Sok</button>
+        <button id="remove-bot-btn" class="btn-danger">Seçili Botu Çıkar</button>
+      </div>
     </div>
   </div>
 
   <script>
     const chatBox = document.getElementById('chat-box');
+    const activeBotSelect = document.getElementById('active-bot-select');
     const messageInput = document.getElementById('message-input');
     const sendBtn = document.getElementById('send-btn');
 
-    // Sunucudan gelen canlı chat akışını dinle
+    // Aktif Bot Listesini Güncelle
+    async function loadBotList() {
+      try {
+        const res = await fetch('/api/bots');
+        const bots = await res.json();
+        const currentVal = activeBotSelect.value;
+        
+        activeBotSelect.innerHTML = '<option value="">Bot Seç...</option>';
+        bots.forEach(b => {
+          const opt = document.createElement('option');
+          opt.value = b.username;
+          opt.textContent = b.username;
+          activeBotSelect.appendChild(opt);
+        });
+
+        if (currentVal && bots.some(b => b.username === currentVal)) {
+          activeBotSelect.value = currentVal;
+        } else if (bots.length > 0) {
+          activeBotSelect.value = bots[0].username;
+        }
+      } catch (e) {}
+    }
+
+    loadBotList();
+
+    // SSE Canlı Chat Akışı
     const eventSource = new EventSource('/api/chat-stream');
 
     eventSource.onmessage = function(event) {
-      const msgText = JSON.parse(event.data);
+      const data = JSON.parse(event.data);
       
       const msgElement = document.createElement('div');
-      msgElement.className = 'msg';
+      msgElement.className = 'msg ' + (data.type || '');
 
-      if (msgText.startsWith('[Sistem]')) {
-        msgElement.classList.add('system');
-      } else if (msgText.startsWith('[Hata]') || msgText.startsWith('[ATILDI / KICK]')) {
-        msgElement.classList.add('error');
-      } else if (msgText.startsWith('[Siteden Gönderildi]')) {
-        msgElement.classList.add('user-sent');
-      }
+      const tag = document.createElement('span');
+      tag.className = 'bot-tag';
+      tag.textContent = data.botName;
 
-      msgElement.textContent = msgText;
+      msgElement.appendChild(tag);
+      msgElement.appendChild(document.createTextNode(data.message));
+      
       chatBox.appendChild(msgElement);
-
-      // Chat kutusunu otomatik olarak en aşağı kaydır
       chatBox.scrollTop = chatBox.scrollHeight;
+
+      loadBotList();
     };
 
-    // Web arayüzünden mesajı sunucuya gönder
-    async function sendMessage() {
-      const message = messageInput.value.trim();
-      if (!message) return;
+    // Mesaj Gönder
+    sendBtn.addEventListener('click', async () => {
+      const botName = activeBotSelect.value;
+      const msg = messageInput.value.trim();
+      if (!botName) return alert('Lütfen önce bir bot seçin!');
+      if (!msg) return;
 
-      try {
-        const response = await fetch('/api/send-chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: message })
-        });
+      const res = await fetch('/api/send-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: botName, message: msg })
+      });
 
-        if (response.ok) {
-          messageInput.value = '';
-        } else {
-          const data = await response.json();
-          alert(data.error || 'Mesaj gönderilemedi!');
-        }
-      } catch (err) {
-        alert('Sunucuyla bağlantı hatası!');
+      if (res.ok) {
+        messageInput.value = '';
+      } else {
+        const err = await res.json();
+        alert(err.error || 'Hata oluştu!');
       }
-    }
+    });
 
-    sendBtn.addEventListener('click', sendMessage);
+    // Yeni Bot Ekle
+    document.getElementById('add-bot-btn').addEventListener('click', async () => {
+      const username = document.getElementById('new-username').value.trim();
+      const password = document.getElementById('new-password').value.trim();
+      const host = document.getElementById('new-host').value.trim();
+      const autoChatMsg = document.getElementById('new-autochat').value.trim();
 
-    messageInput.addEventListener('keypress', function(e) {
-      if (e.key === 'Enter') {
-        sendMessage();
+      if (!username) return alert('Kullanıcı adı yazmalısın!');
+
+      const res = await fetch('/api/add-bot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, host, autoChatMsg })
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        alert(data.message);
+        document.getElementById('new-username').value = '';
+        document.getElementById('new-password').value = '';
+        loadBotList();
+      } else {
+        alert(data.error || 'Bot eklenemedi!');
+      }
+    });
+
+    // Seçili Botu Kapat
+    document.getElementById('remove-bot-btn').addEventListener('click', async () => {
+      const botName = activeBotSelect.value;
+      if (!botName) return alert('Lütfen çıkarılacak botu seçin!');
+
+      if (!confirm(`${botName} botunu oyundan çıkarmak istediğine emin misin?`)) return;
+
+      const res = await fetch('/api/remove-bot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: botName })
+      });
+
+      if (res.ok) {
+        loadBotList();
       }
     });
   </script>
