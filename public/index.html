@@ -39,7 +39,6 @@
       margin: 0;
     }
 
-    /* DURUM PANELİ STİLİ */
     .status-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -66,7 +65,6 @@
       color: #f9e2af;
     }
 
-    /* RADAR PANELİ */
     .radar-box {
       background: #181825;
       border: 1px solid #45475a;
@@ -87,7 +85,6 @@
       font-weight: bold;
     }
 
-    /* MAKRO BUTONLAR */
     .macro-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
@@ -163,8 +160,13 @@
     .btn-danger:hover { background-color: #eba0ac; }
     .btn-secondary { background-color: #89b4fa; color: #11111b; }
     .btn-secondary:hover { background-color: #b4befe; }
+    
     .btn-attack { background-color: #f9e2af; color: #11111b; }
     .btn-attack.active { background-color: #f38ba8; color: #11111b; animation: pulse 1.5s infinite; }
+    
+    .btn-treefarm { background-color: #a6e3a1; color: #11111b; }
+    .btn-treefarm.active { background-color: #a6e3a1; color: #11111b; animation: pulse 1.5s infinite; }
+
     .btn-drop { background-color: #fab387; color: #11111b; padding: 4px 8px; font-size: 0.8em; margin-top: 4px; }
     
     @keyframes pulse {
@@ -259,7 +261,8 @@
         <button class="btn-macro" onclick="sendQuickCmd('/balance')">💰 Bakiyem</button>
         <button class="btn-macro" onclick="sendQuickCmd('/spawn')">📍 Spawn</button>
         <button class="btn-macro" onclick="sendQuickCmd('/is top')">👑 Top 10</button>
-        <button class="btn-attack" id="attack-toggle-btn" onclick="toggleAttack()">⚔️ Farm Modu</button>
+        <button class="btn-attack" id="attack-toggle-btn" onclick="toggleAttack()">⚔️ Mob Farm</button>
+        <button class="btn-treefarm" id="treefarm-toggle-btn" onclick="toggleTreeFarm()">🌳 Ağaç Farmı</button>
       </div>
 
       <!-- DİNAMİK ÖZEL MAKRO EKLEME -->
@@ -308,6 +311,7 @@
     const refreshInvBtn = document.getElementById('refresh-inv-btn');
     const dropAllBtn = document.getElementById('drop-all-btn');
     const attackBtn = document.getElementById('attack-toggle-btn');
+    const treeFarmBtn = document.getElementById('treefarm-toggle-btn');
     const radarList = document.getElementById('radar-list');
 
     async function loadBotList() {
@@ -334,7 +338,6 @@
 
     loadBotList();
 
-    // SSE Canlı Chat Akışı
     const eventSource = new EventSource('/api/chat-stream');
 
     eventSource.onmessage = function(event) {
@@ -356,7 +359,6 @@
       loadBotList();
     };
 
-    // Canlı Bot Durumunu Güncelle (Her 2 Saniyede Bir)
     async function updateBotStatus() {
       const botName = activeBotSelect.value;
       if (!botName) return;
@@ -370,16 +372,22 @@
           document.getElementById('val-level').textContent = `⭐ ${data.level}`;
           document.getElementById('val-pos').textContent = `${data.pos.x}, ${data.pos.y}, ${data.pos.z}`;
 
-          // Farm Modu Butonu Görünümü
           if (data.isAttacking) {
             attackBtn.classList.add('active');
-            attackBtn.textContent = '⚔️ Farm Açık (Durdur)';
+            attackBtn.textContent = '⚔️ Mob Farm Açık';
           } else {
             attackBtn.classList.remove('active');
-            attackBtn.textContent = '⚔️ Farm Modu';
+            attackBtn.textContent = '⚔️ Mob Farm';
           }
 
-          // Oyuncu Radarı Güncelleme
+          if (data.isTreeFarming) {
+            treeFarmBtn.classList.add('active');
+            treeFarmBtn.textContent = '🌳 Ağaç Farmı Açık (Durdur)';
+          } else {
+            treeFarmBtn.classList.remove('active');
+            treeFarmBtn.textContent = '🌳 Ağaç Farmı';
+          }
+
           if (data.nearbyPlayers && data.nearbyPlayers.length > 0) {
             radarList.innerHTML = data.nearbyPlayers.map(p => 
               `<span class="player-chip">👤 ${p.username} (${p.distance}m)</span>`
@@ -393,7 +401,6 @@
 
     setInterval(updateBotStatus, 2000);
 
-    // Farm / Saldırı Modunu Aç/Kapat
     async function toggleAttack() {
       const botName = activeBotSelect.value;
       if (!botName) return alert('Lütfen önce bir bot seçin!');
@@ -404,12 +411,22 @@
         body: JSON.stringify({ username: botName })
       });
 
-      if (res.ok) {
-        updateBotStatus();
-      }
+      if (res.ok) updateBotStatus();
     }
 
-    // Dinamik Makro Butonu Ekleme
+    async function toggleTreeFarm() {
+      const botName = activeBotSelect.value;
+      if (!botName) return alert('Lütfen önce bir bot seçin!');
+
+      const res = await fetch('/api/toggle-treefarm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: botName })
+      });
+
+      if (res.ok) updateBotStatus();
+    }
+
     function addCustomMacro() {
       const input = document.getElementById('custom-cmd-input');
       const cmd = input.value.trim();
