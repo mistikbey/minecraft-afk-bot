@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <title>Multi-Bot Minecraft Kontrol Paneli</title>
+  <title>Multi-Bot Minecraft Pro Kontrol Paneli</title>
   <style>
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -21,7 +21,7 @@
       flex-direction: column;
       gap: 20px;
       width: 100%;
-      max-width: 680px;
+      max-width: 700px;
     }
     .card {
       background: #1e1e2e;
@@ -38,11 +38,57 @@
       color: #a6e3a1;
       margin: 0;
     }
+
+    /* DURUM PANELİ STİLİ */
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      background: #181825;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #45475a;
+      text-align: center;
+    }
+    .status-box {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .status-title {
+      font-size: 0.75em;
+      color: #a6adc8;
+      text-transform: uppercase;
+    }
+    .status-val {
+      font-size: 1.1em;
+      font-weight: bold;
+      color: #f9e2af;
+    }
+
+    /* MAKRO BUTONLAR */
+    .macro-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 8px;
+    }
+    .btn-macro {
+      background-color: #313244;
+      color: #cdd6f4;
+      border: 1px solid #45475a;
+      padding: 8px;
+      font-size: 0.85em;
+    }
+    .btn-macro:hover {
+      background-color: #45475a;
+      color: #89b4fa;
+    }
+
     #chat-box {
       background-color: #181825;
       border: 1px solid #45475a;
       border-radius: 8px;
-      height: 280px;
+      height: 260px;
       padding: 12px;
       overflow-y: auto;
       font-family: 'Courier New', Courier, monospace;
@@ -111,7 +157,7 @@
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
       gap: 8px;
-      max-height: 220px;
+      max-height: 200px;
       overflow-y: auto;
       background: #181825;
       border: 1px solid #45475a;
@@ -146,9 +192,30 @@
 <body>
 
   <div class="container">
-    <!-- CANLI CHAT PANELİ -->
+    <!-- CANLI CHAT VE BOT DURUM PANELİ -->
     <div class="card">
-      <h2>🤖 Multi-Bot Canlı Chat Paneli</h2>
+      <h2>🤖 Multi-Bot Canlı Panel</h2>
+      
+      <!-- CANLI STATS -->
+      <div class="status-grid">
+        <div class="status-box">
+          <span class="status-title">Sağlık</span>
+          <span class="status-val" id="val-health">❤ 20</span>
+        </div>
+        <div class="status-box">
+          <span class="status-title">Açlık</span>
+          <span class="status-val" id="val-food">🍗 20</span>
+        </div>
+        <div class="status-box">
+          <span class="status-title">Seviye</span>
+          <span class="status-val" id="val-level">⭐ 0</span>
+        </div>
+        <div class="status-box">
+          <span class="status-title">Konum (XYZ)</span>
+          <span class="status-val" id="val-pos" style="font-size: 0.85em;">0, 0, 0</span>
+        </div>
+      </div>
+
       <div id="chat-box">
         <div class="msg system">[Sistem] Canlı chat akışı başlatıldı...</div>
       </div>
@@ -159,6 +226,15 @@
         </select>
         <input type="text" id="message-input" style="flex: 1;" placeholder="Mesaj/Komut yazın (/is go vb.)..." />
         <button id="send-btn">Gönder</button>
+      </div>
+
+      <!-- HIZLI MAKRO BUTONLARI -->
+      <div class="macro-grid">
+        <button class="btn-macro" onclick="sendQuickCmd('/is go')">🏝️ Adaya Git</button>
+        <button class="btn-macro" onclick="sendQuickCmd('/is home')">🏠 Ada Evi</button>
+        <button class="btn-macro" onclick="sendQuickCmd('/bal')">💰 Bakiyem</button>
+        <button class="btn-macro" onclick="sendQuickCmd('/spawn')">📍 Spawn</button>
+        <button class="btn-macro" onclick="sendQuickCmd('/is top')">👑 Top 10</button>
       </div>
     </div>
 
@@ -225,6 +301,7 @@
 
     loadBotList();
 
+    // SSE Canlı Akış
     const eventSource = new EventSource('/api/chat-stream');
 
     eventSource.onmessage = function(event) {
@@ -245,6 +322,37 @@
 
       loadBotList();
     };
+
+    // Canlı Bot Durumunu Güncelle (Her 2 saniyede bir)
+    async function updateBotStatus() {
+      const botName = activeBotSelect.value;
+      if (!botName) return;
+
+      try {
+        const res = await fetch(`/api/status/${botName}`);
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById('val-health').textContent = `❤ ${data.health}`;
+          document.getElementById('val-food').textContent = `🍗 ${data.food}`;
+          document.getElementById('val-level').textContent = `⭐ ${data.level}`;
+          document.getElementById('val-pos').textContent = `${data.pos.x}, ${data.pos.y}, ${data.pos.z}`;
+        }
+      } catch(e) {}
+    }
+
+    setInterval(updateBotStatus, 2000);
+
+    // Hızlı Komut Gönder
+    async function sendQuickCmd(cmd) {
+      const botName = activeBotSelect.value;
+      if (!botName) return alert('Lütfen önce bir bot seçin!');
+
+      await fetch('/api/send-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: botName, message: cmd })
+      });
+    }
 
     // Envanteri Getir
     async function fetchInventory() {
@@ -322,7 +430,10 @@
     refreshInvBtn.addEventListener('click', fetchInventory);
 
     activeBotSelect.addEventListener('change', () => {
-      if (activeBotSelect.value) fetchInventory();
+      if (activeBotSelect.value) {
+        fetchInventory();
+        updateBotStatus();
+      }
     });
 
     sendBtn.addEventListener('click', async () => {
