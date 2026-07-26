@@ -10,10 +10,23 @@ let webClients = [];
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-// Otomatik Yenecek Yemek Listesi
+// Yiyecek, Balta, Fidan ve Odun Listeleri
 const FOOD_ITEMS = [
   'cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton',
   'cooked_salmon', 'cooked_cod', 'bread', 'apple', 'golden_apple', 'baked_potato'
+];
+
+const AXES = ['diamond_axe', 'netherite_axe', 'iron_axe', 'stone_axe', 'golden_axe', 'wooden_axe'];
+
+const SAPLINGS = [
+  'oak_sapling', 'spruce_sapling', 'birch_sapling', 'jungle_sapling',
+  'acacia_sapling', 'dark_oak_sapling', 'cherry_sapling', 'mangrove_propagule'
+];
+
+const LOGS = [
+  'oak_log', 'spruce_log', 'birch_log', 'jungle_log',
+  'acacia_log', 'dark_oak_log', 'cherry_log', 'mangrove_log',
+  'oak_wood', 'spruce_wood', 'birch_wood', 'jungle_wood'
 ];
 
 // SSE - Canlı Chat Akışı
@@ -46,6 +59,83 @@ async function checkAndEat(bot, username) {
         sendToWeb(username, `[Oto-Yemek] ${foodItem.displayName || foodItem.name} yendi! (Açlık: ${bot.food}/20)`, 'system');
       } catch (e) {}
     }
+  }
+}
+
+// OYUNCU TAKİP VE AĞAÇ FARMI DÖNGÜSÜ
+async function runTreeFarmLoop(username) {
+  const bData = bots[username];
+  if (!bData || !bData.bot) return;
+
+  const bot = bData.bot;
+
+  while (bData.isTreeFarming) {
+    try {
+      if (!bot.entity) { await sleep(1000); continue; }
+
+      // 1. Envanterde Balta ve Kemik Tozu Var Mı?
+      const boneMeal = bot.inventory.items().find(i => i.name === 'bone_meal');
+      const axe = bot.inventory.items().find(i => AXES.includes(i.name));
+
+      const nearestPlayer = bot.nearestEntity(e => e.type === 'player' && e.username !== username);
+
+      // Balta veya Kemik Tozu Yoksa Oyuncuyu Takip Et ve Bekle
+      if (!boneMeal || !axe) {
+        if (nearestPlayer && bot.entity.position.distanceTo(nearestPlayer.position) > 2.5) {
+          bot.lookAt(nearestPlayer.position.offset(0, 1.6, 0));
+          bot.setControlState('forward', true);
+          await sleep(400);
+          bot.setControlState('forward', false);
+        } else {
+          await sleep(1000);
+        }
+        continue;
+      }
+
+      // 2. Etrafta Fidan Arama
+      const mcData = require('minecraft-data')(bot.version || '1.20.1');
+      const saplingIds = SAPLINGS.map(s => mcData.blocksByName[s]?.id).filter(Boolean);
+      const saplingBlock = bot.findBlock({ matching: saplingIds, maxDistance: 8 });
+
+      if (saplingBlock) {
+        // Fidana Doğru Bak ve Kemik Tozu Bas
+        await bot.lookAt(saplingBlock.position.offset(0.5, 0.5, 0.5));
+        await bot.equip(boneMeal, 'hand');
+        await bot.activateBlock(saplingBlock);
+        sendToWeb(username, `[Ağaç Farmı] Fidana kemik tozu basıldı! 🌱`, 'system');
+        await sleep(1000);
+
+        // Büyüyen Odunları Arama & Kırma
+        const logIds = LOGS.map(l => mcData.blocksByName[l]?.id).filter(Boolean);
+        let logBlock = bot.findBlock({ matching: logIds, maxDistance: 6 });
+
+        if (logBlock) {
+          await bot.equip(axe, 'hand');
+          while (logBlock && bData.isTreeFarming) {
+            await bot.lookAt(logBlock.position.offset(0.5, 0.5, 0.5));
+            try {
+              await bot.dig(logBlock);
+              sendToWeb(username, `[Ağaç Farmı] Odun kırıldı! 🪓`, 'system');
+            } catch(e) {}
+            await sleep(350);
+            logBlock = bot.findBlock({ matching: logIds, maxDistance: 6 });
+          }
+        }
+      } else {
+        // Fidan yoksa oyuncuyu takip et
+        if (nearestPlayer && bot.entity.position.distanceTo(nearestPlayer.position) > 2.5) {
+          bot.lookAt(nearestPlayer.position.offset(0, 1.6, 0));
+          bot.setControlState('forward', true);
+          await sleep(400);
+          bot.setControlState('forward', false);
+        } else {
+          await sleep(1000);
+        }
+      }
+    } catch (err) {
+      await sleep(1000);
+    }
+    await sleep(400);
   }
 }
 
@@ -90,7 +180,6 @@ function createBotInstance(config) {
       setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
       setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
 
-      // Oto AFK Chat (3 Dakikada Bir)
       if (chatTimer) clearInterval(chatTimer);
       chatTimer = setInterval(() => {
         if (bots[username]?.bot) {
@@ -107,7 +196,6 @@ function createBotInstance(config) {
         }
       }, 180000);
 
-      // Zıplama & Dönme Anti-AFK (15 Saniyede Bir)
       if (moveTimer) clearInterval(moveTimer);
       moveTimer = setInterval(() => {
         if (bots[username]?.bot && bot.entity) {
@@ -126,7 +214,6 @@ function createBotInstance(config) {
     checkAndEat(bot, username);
   });
 
-  // Otomatik Respawn
   bot.on('death', () => {
     sendToWeb(username, `[ÖLÜM] Bot öldü! 2 saniye içinde otomatik doğulacak...`, 'error');
     setTimeout(() => {
@@ -168,7 +255,7 @@ function createBotInstance(config) {
     sendToWeb(username, `[Hata] ${err.message}`, 'error');
   });
 
-  bots[username] = { bot, config, chatTimer, moveTimer, attackTimer, isAttacking: false };
+  bots[username] = { bot, config, chatTimer, moveTimer, attackTimer, isAttacking: false, isTreeFarming: false };
   return { success: true };
 }
 
@@ -198,7 +285,6 @@ app.get('/api/status/:username', (req, res) => {
       z: Math.round(b.entity.position.z)
     } : { x: 0, y: 0, z: 0 };
 
-    // Yakındaki Oyuncuları Bul (Radar)
     let nearbyPlayers = [];
     if (b.entities) {
       nearbyPlayers = Object.values(b.entities)
@@ -218,6 +304,7 @@ app.get('/api/status/:username', (req, res) => {
       level: b.experience?.level || 0,
       pos: pos,
       isAttacking: bots[username].isAttacking,
+      isTreeFarming: bots[username].isTreeFarming,
       nearbyPlayers: nearbyPlayers
     });
   } else {
@@ -225,7 +312,7 @@ app.get('/api/status/:username', (req, res) => {
   }
 });
 
-// API: Farm / Saldırı Modu
+// API: Mob Farm Modu
 app.post('/api/toggle-attack', (req, res) => {
   const { username } = req.body;
   if (bots[username] && bots[username].bot) {
@@ -246,12 +333,34 @@ app.post('/api/toggle-attack', (req, res) => {
           } catch(e) {}
         }
       }, 1000);
-      sendToWeb(username, `[Sistem] Farm/Saldırı Modu AÇILDI ⚔️`, 'system');
+      sendToWeb(username, `[Sistem] Mob Farm Modu AÇILDI ⚔️`, 'system');
     } else {
       if (bData.attackTimer) clearInterval(bData.attackTimer);
-      sendToWeb(username, `[Sistem] Farm/Saldırı Modu KAPATILDI 🛑`, 'system');
+      sendToWeb(username, `[Sistem] Mob Farm Modu KAPATILDI 🛑`, 'system');
     }
     res.json({ success: true, isAttacking: bData.isAttacking });
+  } else {
+    res.status(400).json({ error: 'Bot aktif değil!' });
+  }
+});
+
+// API: Oyuncu Takip & Ağaç Farmı Modu
+app.post('/api/toggle-treefarm', (req, res) => {
+  const { username } = req.body;
+  if (bots[username] && bots[username].bot) {
+    const bData = bots[username];
+    bData.isTreeFarming = !bData.isTreeFarming;
+
+    if (bData.isTreeFarming) {
+      sendToWeb(username, `[Sistem] Takip & Ağaç Farmı Modu AÇILDI 🌳🪓 (Kemik tozu ve balta verince fidan büyütüp kıracak...)`, 'system');
+      runTreeFarmLoop(username);
+    } else {
+      sendToWeb(username, `[Sistem] Ağaç Farmı Modu KAPATILDI! /is go çekiliyor... 🏝️`, 'system');
+      try {
+        bots[username].bot.chat('/is go');
+      } catch(e) {}
+    }
+    res.json({ success: true, isTreeFarming: bData.isTreeFarming });
   } else {
     res.status(400).json({ error: 'Bot aktif değil!' });
   }
@@ -262,7 +371,7 @@ app.get('/api/inventory/:username', (req, res) => {
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
     if (!botInstance.inventory) return res.status(400).json({ error: 'Envanter henüz yüklenemedi!' });
-    
+
     const items = botInstance.inventory.items().map(item => ({
       slot: item.slot,
       name: item.name,
