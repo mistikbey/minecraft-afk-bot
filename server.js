@@ -1,503 +1,686 @@
 const express = require('express');
 const mineflayer = require('mineflayer');
+const { pathfinder, movements, goals } = require('mineflayer-pathfinder');
 
 const app = express();
+const PORT = process.env.PORT || 3000;
+
 app.use(express.json());
-app.use(express.static('public'));
 
-const bots = {}; 
-let webClients = [];
+// ==========================================
+// CONFIGURATION & GLOBAL STATE
+// ==========================================
+const CONFIG = {
+  host: process.env.MC_HOST || 'KnightNW.com',
+  port: parseInt(process.env.MC_PORT) || 25565,
+  username: process.env.MC_USERNAME || 'mistikhanim',
+  version: false
+};
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+let bot = null;
+let antiAfkInterval = null;
 
-// Yiyecek, Balta, Fidan ve Odun Listeleri
-const FOOD_ITEMS = [
-  'cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton',
-  'cooked_salmon', 'cooked_cod', 'bread', 'apple', 'golden_apple', 'baked_potato'
-];
+const botState = {
+  status: 'Başlatılıyor...',
+  health: 20,
+  food: 20,
+  position: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+  selectedSlot: 0,
+  activeModule: 'Boşta',
+  inventory: [],
+  nearbyPlayers: [],
+  chatHistory: [],
+  logs: []
+};
 
-const AXES = ['diamond_axe', 'netherite_axe', 'iron_axe', 'stone_axe', 'golden_axe', 'wooden_axe'];
+// System Logging
+function addLog(msg) {
+  const time = new Date().toLocaleTimeString('tr-TR');
+  const entry = `[${time}] ${msg}`;
+  console.log(entry);
+  botState.logs.unshift(entry);
+  if (botState.logs.length > 80) botState.logs.pop();
+}
 
-const SAPLINGS = [
-  'oak_sapling', 'spruce_sapling', 'birch_sapling', 'jungle_sapling',
-  'acacia_sapling', 'dark_oak_sapling', 'cherry_sapling', 'mangrove_propagule'
-];
+function addChat(sender, message) {
+  const time = new Date().toLocaleTimeString('tr-TR');
+  botState.chatHistory.unshift({ time, sender, message });
+  if (botState.chatHistory.length > 50) botState.chatHistory.pop();
+}
 
-const LOGS = [
-  'oak_log', 'spruce_log', 'birch_log', 'jungle_log',
-  'acacia_log', 'dark_oak_log', 'cherry_log', 'mangrove_log',
-  'oak_wood', 'spruce_wood', 'birch_wood', 'jungle_wood'
-];
-
-// SSE - Canlı Chat Akışı
-app.get('/api/chat-stream', (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  webClients.push(res);
-
-  req.on('close', () => {
-    webClients = webClients.filter(client => client !== res);
+// ==========================================
+// MINEFLAYER BOT CREATION & EVENTS
+// ==========================================
+function createBot() {
+  addLog('Bot sunucuya bağlanıyor...');
+  
+  bot = mineflayer.createBot({
+    host: CONFIG.host,
+    port: CONFIG.port,
+    username: CONFIG.username,
+    version: CONFIG.version
   });
-});
 
-function sendToWeb(botName, message, type = 'normal') {
-  webClients.forEach(client => {
-    client.write(`data: ${JSON.stringify({ botName, message, type })}\n\n`);
-  });
-}
-
-// Otomatik Yemek Yeme
-async function checkAndEat(bot, username) {
-  if (bot.food !== undefined && bot.food < 16) {
-    const foodItem = bot.inventory.items().find(i => FOOD_ITEMS.includes(i.name));
-    if (foodItem) {
-      try {
-        await bot.equip(foodItem, 'hand');
-        await bot.consume();
-        sendToWeb(username, `[Oto-Yemek] ${foodItem.displayName || foodItem.name} yendi! (Açlık: ${bot.food}/20)`, 'system');
-      } catch (e) {}
-    }
-  }
-}
-
-// OYUNCU TAKİP VE AĞAÇ FARMI DÖNGÜSÜ
-async function runTreeFarmLoop(username) {
-  const bData = bots[username];
-  if (!bData || !bData.bot) return;
-
-  const bot = bData.bot;
-
-  while (bData.isTreeFarming) {
-    try {
-      if (!bot.entity) { await sleep(1000); continue; }
-
-      // 1. Envanterde Balta ve Kemik Tozu Var Mı?
-      const boneMeal = bot.inventory.items().find(i => i.name === 'bone_meal');
-      const axe = bot.inventory.items().find(i => AXES.includes(i.name));
-
-      const nearestPlayer = bot.nearestEntity(e => e.type === 'player' && e.username !== username);
-
-      // Balta veya Kemik Tozu Yoksa Oyuncuyu Takip Et ve Bekle
-      if (!boneMeal || !axe) {
-        if (nearestPlayer && bot.entity.position.distanceTo(nearestPlayer.position) > 2.5) {
-          bot.lookAt(nearestPlayer.position.offset(0, 1.6, 0));
-          bot.setControlState('forward', true);
-          await sleep(400);
-          bot.setControlState('forward', false);
-        } else {
-          await sleep(1000);
-        }
-        continue;
-      }
-
-      // 2. Etrafta Fidan Arama
-      const mcData = require('minecraft-data')(bot.version || '1.20.1');
-      const saplingIds = SAPLINGS.map(s => mcData.blocksByName[s]?.id).filter(Boolean);
-      const saplingBlock = bot.findBlock({ matching: saplingIds, maxDistance: 8 });
-
-      if (saplingBlock) {
-        // Fidana Doğru Bak ve Kemik Tozu Bas
-        await bot.lookAt(saplingBlock.position.offset(0.5, 0.5, 0.5));
-        await bot.equip(boneMeal, 'hand');
-        await bot.activateBlock(saplingBlock);
-        sendToWeb(username, `[Ağaç Farmı] Fidana kemik tozu basıldı! 🌱`, 'system');
-        await sleep(1000);
-
-        // Büyüyen Odunları Arama & Kırma
-        const logIds = LOGS.map(l => mcData.blocksByName[l]?.id).filter(Boolean);
-        let logBlock = bot.findBlock({ matching: logIds, maxDistance: 6 });
-
-        if (logBlock) {
-          await bot.equip(axe, 'hand');
-          while (logBlock && bData.isTreeFarming) {
-            await bot.lookAt(logBlock.position.offset(0.5, 0.5, 0.5));
-            try {
-              await bot.dig(logBlock);
-              sendToWeb(username, `[Ağaç Farmı] Odun kırıldı! 🪓`, 'system');
-            } catch(e) {}
-            await sleep(350);
-            logBlock = bot.findBlock({ matching: logIds, maxDistance: 6 });
-          }
-        }
-      } else {
-        // Fidan yoksa oyuncuyu takip et
-        if (nearestPlayer && bot.entity.position.distanceTo(nearestPlayer.position) > 2.5) {
-          bot.lookAt(nearestPlayer.position.offset(0, 1.6, 0));
-          bot.setControlState('forward', true);
-          await sleep(400);
-          bot.setControlState('forward', false);
-        } else {
-          await sleep(1000);
-        }
-      }
-    } catch (err) {
-      await sleep(1000);
-    }
-    await sleep(400);
-  }
-}
-
-function createBotInstance(config) {
-  const { username, host, port, password, version, autoChatMsg } = config;
-
-  if (bots[username] && bots[username].bot) {
-    return { success: false, message: 'Bu kullanıcı adıyla zaten çalışan bir bot var!' };
-  }
-
-  sendToWeb(username, `[Sistem] Sunucuya bağlanılıyor: ${host}`, 'system');
-
-  let bot;
-  try {
-    bot = mineflayer.createBot({
-      host: host || 'tm.knightnw.com',
-      port: parseInt(port) || 25565,
-      username: username,
-      auth: 'offline',
-      version: version || '1.20.1',
-      checkTimeoutInterval: 30 * 1000
-    });
-  } catch (err) {
-    sendToWeb(username, `[Hata] Bot başlatılamadı: ${err.message}`, 'error');
-    return { success: false, message: err.message };
-  }
-
-  let chatTimer = null;
-  let moveTimer = null;
-  let attackTimer = null;
-  let isInitialSpawn = true;
+  bot.loadPlugin(pathfinder);
 
   bot.on('spawn', () => {
-    if (isInitialSpawn) {
-      isInitialSpawn = false;
-      sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları başlatılıyor...`, 'system');
+    addLog('Bot başarıyla oyuna doğdu!');
+    botState.status = 'Çevrimiçi';
+    
+    if (bot.pathfinder) {
+      const defaultMove = new movements(bot);
+      bot.pathfinder.setMovements(defaultMove);
+    }
+    updateInventory();
+  });
 
-      if (password) {
-        setTimeout(() => { if (bots[username]?.bot) bot.chat(`/login ${password}`); }, 4000);
-      }
-      setTimeout(() => { if (bots[username]?.bot) bot.chat('/skyblock'); }, 15000);
-      setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
-      setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
+  bot.on('chat', (username, message) => {
+    if (username === bot.username) return;
+    addChat(username, message);
+  });
 
-      if (chatTimer) clearInterval(chatTimer);
-      chatTimer = setInterval(() => {
-        if (bots[username]?.bot) {
-          const b = bots[username].bot;
-          if (b._client && b._client.state === 'play' && autoChatMsg) {
-            try {
-              b.chat(autoChatMsg);
-              sendToWeb(username, `[Oto-Chat] AFK Yenileme: ${autoChatMsg}`, 'system');
-            } catch (e) {}
-          } else {
-            sendToWeb(username, `[Sistem] Bağlantı dondu, bot yeniden başlatılıyor...`, 'error');
-            try { b.end(); } catch(e){}
-          }
-        }
-      }, 180000);
-
-      if (moveTimer) clearInterval(moveTimer);
-      moveTimer = setInterval(() => {
-        if (bots[username]?.bot && bot.entity) {
-          try {
-            bot.setControlState('jump', true);
-            setTimeout(() => { if (bots[username]?.bot) bot.setControlState('jump', false); }, 500);
-            const yaw = (bot.entity.yaw || 0) + 0.5;
-            bot.look(yaw, bot.entity.pitch || 0, true);
-          } catch(e) {}
-        }
-      }, 15000);
+  bot.on('messagestr', (message) => {
+    if (!message) return;
+    // Sistem veya sunucu mesajlarını yakalar
+    if (!message.includes(': ')) {
+      addChat('SYSTEM', message);
     }
   });
 
   bot.on('health', () => {
-    checkAndEat(bot, username);
-  });
-
-  bot.on('death', () => {
-    sendToWeb(username, `[ÖLÜM] Bot öldü! 2 saniye içinde otomatik doğulacak...`, 'error');
-    setTimeout(() => {
-      if (bots[username]?.bot) {
-        try {
-          bots[username].bot.respawn();
-          sendToWeb(username, `[Sistem] Yeniden doğuldu! Adaya dönülüyor...`, 'system');
-          setTimeout(() => {
-            if (bots[username]?.bot) bots[username].bot.chat('/is go');
-          }, 3000);
-        } catch(e) {}
+    botState.health = Math.round(bot.health);
+    botState.food = Math.round(bot.food);
+    
+    // Otomatik Yemek Yeme Mantığı
+    if (bot.food < 15) {
+      const foodItem = bot.inventory.items().find(i => 
+        i.name.includes('cooked') || i.name.includes('apple') || 
+        i.name.includes('bread') || i.name.includes('steak') || i.name.includes('porkchop')
+      );
+      if (foodItem) {
+        bot.equip(foodItem, 'hand')
+          .then(() => bot.consume())
+          .catch(err => addLog(`Yemek yeme hatası: ${err.message}`));
       }
-    }, 2000);
+    }
   });
 
-  bot.on('message', (jsonMsg) => {
-    const text = jsonMsg.toString().trim();
-    if (text) sendToWeb(username, text, 'chat');
+  bot.on('move', () => {
+    if (!bot.entity) return;
+    botState.position = {
+      x: Math.floor(bot.entity.position.x),
+      y: Math.floor(bot.entity.position.y),
+      z: Math.floor(bot.entity.position.z),
+      yaw: bot.entity.yaw,
+      pitch: bot.entity.pitch
+    };
+    updateNearbyPlayers();
+  });
+
+  bot.on('playerJoined', (player) => {
+    addLog(`Sunucuya katıldı: ${player.username}`);
+  });
+
+  bot.on('playerLeft', (player) => {
+    addLog(`Sunucudan ayrıldı: ${player.username}`);
+  });
+
+  bot.on('heldItemChanged', () => {
+    botState.selectedSlot = bot.quickBarSlot;
+    updateInventory();
   });
 
   bot.on('kicked', (reason) => {
-    let kickReason = typeof reason === 'string' ? reason : JSON.stringify(reason);
-    sendToWeb(username, `[ATILDI / KICK] ${kickReason}`, 'error');
-  });
-
-  bot.on('end', () => {
-    sendToWeb(username, `[Sistem] Bağlantı koptu! 10 saniye sonra tekrar bağlanılacak...`, 'error');
-    if (chatTimer) clearInterval(chatTimer);
-    if (moveTimer) clearInterval(moveTimer);
-    if (attackTimer) clearInterval(attackTimer);
-    delete bots[username];
-
-    setTimeout(() => {
-      if (!bots[username]) createBotInstance(config);
-    }, 10000);
+    addLog(`Bot sunucudan atıldı: ${reason}`);
+    botState.status = 'Atıldı';
   });
 
   bot.on('error', (err) => {
-    sendToWeb(username, `[Hata] ${err.message}`, 'error');
+    addLog(`Hata oluştu: ${err.message}`);
   });
 
-  bots[username] = { bot, config, chatTimer, moveTimer, attackTimer, isAttacking: false, isTreeFarming: false };
-  return { success: true };
+  bot.on('end', () => {
+    addLog('Bağlantı koptu. 10 saniye sonra yeniden bağlanacak...');
+    botState.status = 'Çevrimdışı';
+    if (antiAfkInterval) clearInterval(antiAfkInterval);
+    setTimeout(createBot, 10000);
+  });
 }
 
-// Varsayılan Bot
-createBotInstance({
-  username: 'mistikhanim',
-  password: 'salakmustafa',
-  host: 'tm.knightnw.com',
-  port: 25565,
-  version: '1.20.1',
-  autoChatMsg: '/is go'
-});
+// Yardımcı Güncelleme Fonksiyonları
+function updateInventory() {
+  if (!bot || !bot.inventory) return;
+  botState.inventory = bot.inventory.items().map(item => ({
+    slot: item.slot,
+    name: item.name,
+    displayName: item.displayName,
+    count: item.count
+  }));
+}
 
-app.get('/api/bots', (req, res) => {
-  const list = Object.keys(bots).map(name => ({ username: name }));
-  res.json(list);
-});
-
-// API: Canlı Durum & Oyuncu Radarı
-app.get('/api/status/:username', (req, res) => {
-  const { username } = req.params;
-  if (bots[username] && bots[username].bot) {
-    const b = bots[username].bot;
-    const pos = b.entity ? {
-      x: Math.round(b.entity.position.x),
-      y: Math.round(b.entity.position.y),
-      z: Math.round(b.entity.position.z)
-    } : { x: 0, y: 0, z: 0 };
-
-    let nearbyPlayers = [];
-    if (b.entities) {
-      nearbyPlayers = Object.values(b.entities)
-        .filter(e => e.type === 'player' && e.username !== username)
-        .map(e => ({
-          username: e.username,
-          distance: Math.round(b.entity.position.distanceTo(e.position))
-        }))
-        .sort((a, b) => a.distance - b.distance)
-        .slice(0, 5);
+function updateNearbyPlayers() {
+  if (!bot || !bot.entities) return;
+  const players = [];
+  
+  for (const id in bot.entities) {
+    const entity = bot.entities[id];
+    if (entity.type === 'player' && entity.username && entity.username !== bot.username) {
+      const dist = Math.floor(bot.entity.position.distanceTo(entity.position));
+      players.push({
+        id: entity.id,
+        username: entity.username,
+        x: Math.floor(entity.position.x),
+        y: Math.floor(entity.position.y),
+        z: Math.floor(entity.position.z),
+        distance: dist,
+        // Skin Kafası için mc-heads CDN adresi
+        skinUrl: `https://mc-heads.net/avatar/${entity.username}/64`
+      });
     }
+  }
+  botState.nearbyPlayers = players.sort((a, b) => a.distance - b.distance);
+}
 
-    res.json({
-      success: true,
-      health: b.health !== undefined ? Math.round(b.health) : 20,
-      food: b.food !== undefined ? Math.round(b.food) : 20,
-      level: b.experience?.level || 0,
-      pos: pos,
-      isAttacking: bots[username].isAttacking,
-      isTreeFarming: bots[username].isTreeFarming,
-      nearbyPlayers: nearbyPlayers
-    });
-  } else {
-    res.status(404).json({ error: 'Bot aktif değil!' });
+// Botu başlat
+createBot();
+
+// ==========================================
+// REST API ENDPOINTS
+// ==========================================
+
+// Render & UptimeRobot Healthcheck
+app.get('/health', (req, res) => res.status(200).send('OK'));
+
+// Canlı Durum API
+app.get('/api/status', (req, res) => {
+  res.json(botState);
+});
+
+// Sol Tık (Vur / Kır / Swing) & Sağ Tık (Kullan / Etkileşim)
+app.post('/api/click', (req, res) => {
+  const { type } = req.body;
+  if (!bot || !bot.entity) {
+    return res.status(400).json({ success: false, message: 'Bot oyunda değil!' });
+  }
+
+  try {
+    if (type === 'left') {
+      // Sol tık: El sallar ve bakılan varlığa/bloğa vurur
+      bot.swing('right');
+      const targetEntity = bot.entityAtCursor(4);
+      if (targetEntity) {
+        bot.attack(targetEntity);
+        addLog(`Sol Tık: ${targetEntity.username || targetEntity.name} varlığına vuruldu.`);
+      } else {
+        addLog('Sol Tık: Havaya/boşluğa vuruldu.');
+      }
+    } else if (type === 'right') {
+      // Sağ tık: Eldeki eşyayı veya bakılan bloğu kullanır
+      const targetBlock = bot.blockAtCursor(4);
+      if (targetBlock) {
+        bot.activateBlock(targetBlock);
+        addLog(`Sağ Tık: ${targetBlock.name} bloğu ile etkileşime girildi.`);
+      } else {
+        bot.activateItem();
+        addLog('Sağ Tık: Eldeki eşya kullanıldı.');
+      }
+    }
+    res.json({ success: true, message: `${type.toUpperCase()} tık uygulandı.` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// API: Mob Farm Modu
-app.post('/api/toggle-attack', (req, res) => {
-  const { username } = req.body;
-  if (bots[username] && bots[username].bot) {
-    const bData = bots[username];
-    bData.isAttacking = !bData.isAttacking;
+// Sohbet Mesajı ve Komut Gönderme
+app.post('/api/chat', (req, res) => {
+  const { message } = req.body;
+  if (!bot || !bot.entity) {
+    return res.status(400).json({ success: false, message: 'Bot aktif değil!' });
+  }
+  
+  bot.chat(message);
+  addChat(bot.username, message);
+  addLog(`Sohbet Gönderildi: ${message}`);
+  res.json({ success: true });
+});
 
-    if (bData.isAttacking) {
-      bData.attackTimer = setInterval(() => {
-        if (bots[username]?.bot) {
-          try {
-            const bot = bots[username].bot;
-            const target = bot.nearestEntity(e => (e.type === 'mob' || e.type === 'player') && e.username !== username);
-            if (target && bot.entity.position.distanceTo(target.position) <= 3.8) {
-              bot.attack(target);
-            } else {
-              bot.swingArm('mainhand');
-            }
-          } catch(e) {}
+// Hotbar Slot Değiştirme
+app.post('/api/slot', (req, res) => {
+  const { slot } = req.body;
+  if (!bot || slot < 0 || slot > 8) {
+    return res.status(400).json({ success: false, message: 'Geçersiz slot!' });
+  }
+  
+  bot.setQuickBarSlot(slot);
+  botState.selectedSlot = slot;
+  addLog(`Hotbar slotu değiştirildi: ${slot + 1}`);
+  res.json({ success: true });
+});
+
+// Oyuncu Takip Etme / Pathfinder
+app.post('/api/follow', (req, res) => {
+  const { username } = req.body;
+  if (!bot || !bot.pathfinder) {
+    return res.status(400).json({ success: false, message: 'Pathfinder aktif değil!' });
+  }
+
+  const target = bot.players[username]?.entity;
+  if (!target) {
+    return res.status(404).json({ success: false, message: 'Oyuncu yakında bulunamadı!' });
+  }
+
+  const goal = new goals.GoalFollow(target, 2);
+  bot.pathfinder.setGoal(goal, true);
+  botState.activeModule = `Takip Ediyor: ${username}`;
+  addLog(`${username} oyuncusu takip ediliyor...`);
+  res.json({ success: true });
+});
+
+// AFK Önleyici Modül
+app.post('/api/anti-afk', (req, res) => {
+  const { enable } = req.body;
+  
+  if (antiAfkInterval) clearInterval(antiAfkInterval);
+
+  if (enable) {
+    antiAfkInterval = setInterval(() => {
+      if (bot && bot.entity) {
+        const randomYaw = (Math.random() * 360 - 180) * (Math.PI / 180);
+        bot.look(randomYaw, 0, true);
+        bot.setControlState('jump', true);
+        setTimeout(() => bot.setControlState('jump', false), 300);
+      }
+    }, 10000);
+    botState.activeModule = 'Anti-AFK Aktif';
+    addLog('Anti-AFK modu başlatıldı.');
+  } else {
+    botState.activeModule = 'Boşta';
+    if (bot && bot.pathfinder) bot.pathfinder.stop();
+    addLog('Tüm modüller ve Anti-AFK durduruldu.');
+  }
+
+  res.json({ success: true, activeModule: botState.activeModule });
+});
+
+// ==========================================
+// FULL HTML & CANVAS WEB DASHBOARD
+// ==========================================
+app.get('/', (req, res) => {
+  res.send(`
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minecraft Pro Ultimate Dashboard</title>
+    <style>
+        :root {
+            --bg-dark: #0f0f12;
+            --card-bg: #18181c;
+            --accent: #7289da;
+            --accent-hover: #5b6eae;
+            --green: #43b581;
+            --red: #f04747;
+            --border: #28282e;
+            --text-main: #dcddde;
+            --text-muted: #8e9297;
         }
-      }, 1000);
-      sendToWeb(username, `[Sistem] Mob Farm Modu AÇILDI ⚔️`, 'system');
-    } else {
-      if (bData.attackTimer) clearInterval(bData.attackTimer);
-      sendToWeb(username, `[Sistem] Mob Farm Modu KAPATILDI 🛑`, 'system');
-    }
-    res.json({ success: true, isAttacking: bData.isAttacking });
-  } else {
-    res.status(400).json({ error: 'Bot aktif değil!' });
-  }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background: var(--bg-dark); color: var(--text-main); padding: 20px; }
+
+        .header { display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); padding: 20px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 20px; }
+        .header h1 { font-size: 1.5rem; color: #fff; display: flex; align-items: center; gap: 10px; }
+        .bot-badge { padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 0.85rem; text-transform: uppercase; }
+        .badge-online { background: rgba(67, 181, 129, 0.2); color: var(--green); border: 1px solid var(--green); }
+        .badge-offline { background: rgba(240, 71, 71, 0.2); color: var(--red); border: 1px solid var(--red); }
+
+        .dashboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-bottom: 20px; }
+        .card { background: var(--card-bg); padding: 20px; border-radius: 12px; border: 1px solid var(--border); }
+        .card h2 { font-size: 1.1rem; color: #fff; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
+
+        /* Status Stats */
+        .stat-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+        .stat-box { background: #111114; padding: 12px; border-radius: 8px; border: 1px solid var(--border); }
+        .stat-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+        .stat-value { font-size: 1.2rem; font-weight: bold; margin-top: 4px; color: #fff; }
+
+        /* Controls & Action Buttons */
+        .action-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+        button { background: var(--accent); color: white; border: none; padding: 12px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        button:hover { background: var(--accent-hover); transform: translateY(-1px); }
+        button.btn-red { background: var(--red); }
+        button.btn-red:hover { background: #d83a3a; }
+        button.btn-green { background: var(--green); }
+        button.btn-green:hover { background: #3ca374; }
+
+        /* Click Controls */
+        .click-controls { display: flex; gap: 10px; background: #111114; padding: 12px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 15px; }
+        .btn-left-click { background: #e67e22; flex: 1; }
+        .btn-left-click:hover { background: #d35400; }
+        .btn-right-click { background: #2980b9; flex: 1; }
+        .btn-right-click:hover { background: #1f618d; }
+
+        /* Hotbar Slots */
+        .hotbar-container { display: flex; gap: 6px; justify-content: space-between; background: #111114; padding: 10px; border-radius: 8px; border: 1px solid var(--border); }
+        .hotbar-slot { width: 38px; height: 38px; background: #202026; border: 2px solid var(--border); border-radius: 6px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.8rem; font-weight: bold; color: var(--text-muted); transition: 0.2s; }
+        .hotbar-slot.active { border-color: var(--accent); background: rgba(114, 137, 218, 0.2); color: #fff; }
+
+        /* Player List & Skins */
+        .player-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        .player-card { display: flex; align-items: center; justify-content: space-between; background: #111114; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); }
+        .player-info { display: flex; align-items: center; gap: 12px; }
+        .player-skin { width: 36px; height: 36px; border-radius: 6px; border: 1px solid var(--border); background: #202026; }
+        .player-name { font-weight: 600; font-size: 0.95rem; }
+        .player-coords { font-size: 0.75rem; color: var(--text-muted); }
+
+        /* 2D Radar Canvas */
+        .radar-box { display: flex; justify-content: center; align-items: center; background: #0b0b0d; border-radius: 8px; border: 1px solid var(--border); padding: 10px; }
+        canvas { background: #111114; border-radius: 6px; }
+
+        /* Chat & Logs */
+        .chat-box { height: 200px; overflow-y: auto; background: #0b0b0d; padding: 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.85rem; margin-bottom: 10px; display: flex; flex-direction: column-reverse; }
+        .chat-entry { margin-bottom: 6px; }
+        .chat-sender { font-weight: bold; color: var(--accent); }
+        .chat-input-group { display: flex; gap: 8px; }
+        input[type="text"] { flex: 1; background: #111114; border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; color: #fff; font-size: 0.9rem; outline: none; }
+        input[type="text"]:focus { border-color: var(--accent); }
+
+        .logs-box { height: 160px; overflow-y: auto; background: #0b0b0d; padding: 10px; border-radius: 8px; border: 1px solid var(--border); font-family: monospace; font-size: 0.8rem; color: var(--text-muted); }
+        .log-line { margin-bottom: 4px; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>🎮 Minecraft Pro Bot Panel</h1>
+        <span id="badge-status" class="bot-badge badge-offline">Yükleniyor...</span>
+    </div>
+
+    <div class="dashboard-grid">
+        <!-- SOL PANEL: Bot Durumu ve Aksiyonlar -->
+        <div class="card">
+            <h2>📊 Bot Durumu & Aksiyonlar</h2>
+            
+            <div class="stat-group">
+                <div class="stat-box">
+                    <div class="stat-label">❤️ Can</div>
+                    <div id="stat-health" class="stat-value">20 / 20</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">🍗 Açlık</div>
+                    <div id="stat-food" class="stat-value">20 / 20</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">📍 Konum (XYZ)</div>
+                    <div id="stat-pos" class="stat-value">0, 0, 0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">⚙️ Aktif Modül</div>
+                    <div id="stat-module" class="stat-value">Boşta</div>
+                </div>
+            </div>
+
+            <h3 style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase;">🖱️ Siteden Tıklama Kontrolü</h3>
+            <div class="click-controls">
+                <button class="btn-left-click" onclick="sendClick('left')">⚔️ Sol Tık (Vur/Kır)</button>
+                <button class="btn-right-click" onclick="sendClick('right')">🛡️ Sağ Tık (Kullan)</button>
+            </div>
+
+            <h3 style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase;">🎒 Hotbar Seçimi</h3>
+            <div class="hotbar-container" id="hotbar-slots">
+                <!-- Javascript dinamik olarak 1-9 slot çizecek -->
+            </div>
+
+            <div style="margin-top: 15px;" class="action-buttons">
+                <button class="btn-green" onclick="toggleAntiAfk(true)">🔄 Anti-AFK Başlat</button>
+                <button class="btn-red" onclick="toggleAntiAfk(false)">🛑 Modülü Durdur</button>
+            </div>
+        </div>
+
+        <!-- ORTA PANEL: 2D Radar & Yakındaki Oyuncular (Skinli) -->
+        <div class="card">
+            <h2>👥 Yakındaki Oyuncular & Radar</h2>
+            
+            <div class="radar-box" style="margin-bottom: 15px;">
+                <canvas id="radarCanvas" width="220" height="220"></canvas>
+            </div>
+
+            <div class="player-list" id="player-container">
+                <!-- Skinli oyuncular buraya yüklenecek -->
+            </div>
+        </div>
+
+        <!-- SAĞ PANEL: Canlı Sohbet & Konsol Logları -->
+        <div class="card">
+            <h2>💬 Canlı Oyun İçi Sohbet</h2>
+            <div class="chat-box" id="chat-container"></div>
+            <div class="chat-input-group">
+                <input type="text" id="chat-input" placeholder="Mesaj veya /komut yazın..." onkeydown="if(event.key==='Enter') sendChatMessage()">
+                <button onclick="sendChatMessage()">Gönder</button>
+            </div>
+
+            <h2 style="margin-top: 20px;">📋 Sistem Logları</h2>
+            <div class="logs-box" id="logs-container"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentSelectedSlot = 0;
+        const playerSkinsCache = {};
+
+        // Hotbar Butonlarını Oluştur
+        const hotbarElem = document.getElementById('hotbar-slots');
+        for (let i = 0; i < 9; i++) {
+            const slotBtn = document.createElement('div');
+            slotBtn.className = \`hotbar-slot \${i === 0 ? 'active' : ''}\`;
+            slotBtn.innerText = i + 1;
+            slotBtn.onclick = () => selectSlot(i);
+            slotBtn.id = \`slot-\${i}\`;
+            hotbarElem.appendChild(slotBtn);
+        }
+
+        async function fetchDashboardData() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+
+                // Status Badge
+                const badge = document.getElementById('badge-status');
+                badge.innerText = data.status;
+                badge.className = \`bot-badge \${data.status === 'Çevrimiçi' ? 'badge-online' : 'badge-offline'}\`;
+
+                // Stats
+                document.getElementById('stat-health').innerText = \`\${data.health} / 20\`;
+                document.getElementById('stat-food').innerText = \`\${data.food} / 20\`;
+                document.getElementById('stat-pos').innerText = \`\${data.position.x}, \${data.position.y}, \${data.position.z}\`;
+                document.getElementById('stat-module').innerText = data.activeModule;
+
+                // Slot Selection Update
+                if (currentSelectedSlot !== data.selectedSlot) {
+                    document.querySelectorAll('.hotbar-slot').forEach(el => el.classList.remove('active'));
+                    const activeSlot = document.getElementById(\`slot-\${data.selectedSlot}\`);
+                    if (activeSlot) activeSlot.classList.add('active');
+                    currentSelectedSlot = data.selectedSlot;
+                }
+
+                // Render Player Skins
+                renderPlayerList(data.nearbyPlayers);
+
+                // Render 2D Radar
+                drawRadar(data.position, data.nearbyPlayers);
+
+                // Render Chat & Logs
+                renderChat(data.chatHistory);
+                renderLogs(data.logs);
+
+            } catch (err) {
+                console.error("Veri çekme hatası:", err);
+            }
+        }
+
+        function renderPlayerList(players) {
+            const container = document.getElementById('player-container');
+            if (!players || players.length === 0) {
+                container.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 20px;">Yakında hiç oyuncu yok.</div>';
+                return;
+            }
+
+            container.innerHTML = players.map(p => \`
+                <div class="player-card">
+                    <div class="player-info">
+                        <img src="\${p.skinUrl}" class="player-skin" alt="\${p.username}" onerror="this.src='https://mc-heads.net/avatar/MHF_Steve/64'">
+                        <div>
+                            <div class="player-name">\${p.username}</div>
+                            <div class="player-coords">Mesafe: \${p.distance}m (\${p.x}, \${p.y}, \${p.z})</div>
+                        </div>
+                    </div>
+                    <button style="padding: 6px 12px; font-size: 0.75rem;" onclick="followPlayer('\${p.username}')">Takip Et</button>
+                </div>
+            \`).join('');
+        }
+
+        function drawRadar(botPos, players) {
+            const canvas = document.getElementById('radarCanvas');
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+            const center = width / 2;
+            const scale = 3; // 1 blok = 3 piksel
+
+            ctx.clearRect(0, 0, width, height);
+
+            // Izgara Çizimi
+            ctx.strokeStyle = '#202026';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < width; x += 20) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+            }
+            for (let y = 0; y < height; y += 20) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+            }
+
+            // Botun Kendi Konumu (Merkez - Yeşil Nokta)
+            ctx.fillStyle = '#43b581';
+            ctx.beginPath();
+            ctx.arc(center, center, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+
+            // Yakındaki Oyuncuları Radara Çiz (Skin Kafaları ile)
+            players.forEach(p => {
+                const relX = (p.x - botPos.x) * scale;
+                const relZ = (p.z - botPos.z) * scale;
+
+                const posX = center + relX;
+                const posY = center + relZ;
+
+                // Görüş alanı dışındakileri sınırla
+                if (posX >= 10 && posX <= width - 10 && posY >= 10 && posY <= height - 10) {
+                    if (!playerSkinsCache[p.username]) {
+                        const img = new Image();
+                        img.src = p.skinUrl;
+                        img.onload = () => { playerSkinsCache[p.username] = img; };
+                    }
+
+                    if (playerSkinsCache[p.username]) {
+                        ctx.drawImage(playerSkinsCache[p.username], posX - 8, posY - 8, 16, 16);
+                    } else {
+                        ctx.fillStyle = '#f04747';
+                        ctx.beginPath();
+                        ctx.arc(posX, posY, 4, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    // Oyuncu Adı Yazısı
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = '9px sans-serif';
+                    ctx.fillText(p.username, posX - 15, posY - 10);
+                }
+            });
+        }
+
+        function renderChat(chat) {
+            const container = document.getElementById('chat-container');
+            container.innerHTML = chat.map(c => \`
+                <div class="chat-entry">
+                    <span style="color: var(--text-muted); font-size: 0.75rem;">[\${c.time}]</span> 
+                    <span class="chat-sender">\${c.sender}:</span> 
+                    <span>\${c.message}</span>
+                </div>
+            \`).join('');
+        }
+
+        function renderLogs(logs) {
+            const container = document.getElementById('logs-container');
+            container.innerHTML = logs.map(l => \`<div class="log-line">\${l}</div>\`).join('');
+        }
+
+        // POST Aksiyonları
+        async function sendClick(type) {
+            await fetch('/api/click', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type })
+            });
+            fetchDashboardData();
+        }
+
+        async function selectSlot(slot) {
+            await fetch('/api/slot', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slot })
+            });
+            fetchDashboardData();
+        }
+
+        async function followPlayer(username) {
+            await fetch('/api/follow', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username })
+            });
+            fetchDashboardData();
+        }
+
+        async function toggleAntiAfk(enable) {
+            await fetch('/api/anti-afk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enable })
+            });
+            fetchDashboardData();
+        }
+
+        async function sendChatMessage() {
+            const input = document.getElementById('chat-input');
+            const message = input.value.trim();
+            if (!message) return;
+
+            await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message })
+            });
+
+            input.value = '';
+            fetchDashboardData();
+        }
+
+        // 2 saniyede bir otomatik verileri tazele
+        setInterval(fetchDashboardData, 2000);
+        fetchDashboardData();
+    </script>
+</body>
+</html>
+  `);
 });
 
-// API: Oyuncu Takip & Ağaç Farmı Modu
-app.post('/api/toggle-treefarm', (req, res) => {
-  const { username } = req.body;
-  if (bots[username] && bots[username].bot) {
-    const bData = bots[username];
-    bData.isTreeFarming = !bData.isTreeFarming;
-
-    if (bData.isTreeFarming) {
-      sendToWeb(username, `[Sistem] Takip & Ağaç Farmı Modu AÇILDI 🌳🪓 (Kemik tozu ve balta verince fidan büyütüp kıracak...)`, 'system');
-      runTreeFarmLoop(username);
-    } else {
-      sendToWeb(username, `[Sistem] Ağaç Farmı Modu KAPATILDI! /is go çekiliyor... 🏝️`, 'system');
-      try {
-        bots[username].bot.chat('/is go');
-      } catch(e) {}
-    }
-    res.json({ success: true, isTreeFarming: bData.isTreeFarming });
-  } else {
-    res.status(400).json({ error: 'Bot aktif değil!' });
-  }
-});
-
-app.get('/api/inventory/:username', (req, res) => {
-  const { username } = req.params;
-  if (bots[username] && bots[username].bot) {
-    const botInstance = bots[username].bot;
-    if (!botInstance.inventory) return res.status(400).json({ error: 'Envanter henüz yüklenemedi!' });
-
-    const items = botInstance.inventory.items().map(item => ({
-      slot: item.slot,
-      name: item.name,
-      displayName: item.displayName || item.name,
-      count: item.count
-    }));
-    res.json({ success: true, items });
-  } else {
-    res.status(404).json({ error: 'Bot aktif değil!' });
-  }
-});
-
-app.post('/api/drop-item', async (req, res) => {
-  const { username, slot } = req.body;
-  if (bots[username] && bots[username].bot) {
-    const botInstance = bots[username].bot;
-
-    if (botInstance.currentWindow) {
-      try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
-      await sleep(300);
-    }
-
-    const item = botInstance.inventory.items().find(i => i.slot === slot);
-    if (!item) return res.status(400).json({ error: 'Eşya bulunamadı!' });
-
-    try {
-      await botInstance.tossStack(item);
-      sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
-      res.json({ success: true });
-    } catch (err) {
-      try {
-        await botInstance.clickWindow(slot, 1, 4);
-        sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
-        res.json({ success: true });
-      } catch (err2) {
-        res.status(500).json({ error: 'Eşya atılamadı!' });
-      }
-    }
-  } else {
-    res.status(400).json({ error: 'Bot aktif değil!' });
-  }
-});
-
-app.post('/api/drop-all', async (req, res) => {
-  const { username } = req.body;
-  if (bots[username] && bots[username].bot) {
-    const botInstance = bots[username].bot;
-
-    if (botInstance.currentWindow) {
-      try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
-      await sleep(300);
-    }
-
-    const items = botInstance.inventory.items();
-    if (items.length === 0) return res.json({ success: true, message: 'Envanter zaten boş!' });
-
-    try {
-      for (const item of items) {
-        try { await botInstance.tossStack(item); } catch (e) { await botInstance.clickWindow(item.slot, 1, 4); }
-        await sleep(350);
-      }
-      sendToWeb(username, `[Envanter] Tüm eşyalar yere atıldı!`, 'system');
-      res.json({ success: true });
-    } catch (err) {
-      res.status(500).json({ error: 'Eşyalar atılamadı!' });
-    }
-  } else {
-    res.status(400).json({ error: 'Bot aktif değil!' });
-  }
-});
-
-app.post('/api/add-bot', (req, res) => {
-  const { username, password, host, port, version, autoChatMsg } = req.body;
-  if (!username) return res.status(400).json({ error: 'Kullanıcı adı gerekli!' });
-
-  const result = createBotInstance({
-    username,
-    password,
-    host: host || 'tm.knightnw.com',
-    port: port || 25565,
-    version: version || '1.20.1',
-    autoChatMsg: autoChatMsg || '/is go'
-  });
-
-  if (result.success) {
-    res.json({ success: true, message: `${username} botu başlatıldı!` });
-  } else {
-    res.status(400).json({ error: result.message });
-  }
-});
-
-app.post('/api/remove-bot', (req, res) => {
-  const { username } = req.body;
-  if (bots[username]) {
-    try {
-      if (bots[username].chatTimer) clearInterval(bots[username].chatTimer);
-      if (bots[username].moveTimer) clearInterval(bots[username].moveTimer);
-      if (bots[username].attackTimer) clearInterval(bots[username].attackTimer);
-      bots[username].bot.quit();
-    } catch(e) {}
-    delete bots[username];
-    sendToWeb(username, `[Sistem] Bot panelden kapatıldı.`, 'system');
-    res.json({ success: true });
-  } else {
-    res.status(404).json({ error: 'Bot bulunamadı!' });
-  }
-});
-
-app.post('/api/send-chat', (req, res) => {
-  const { username, message } = req.body;
-  if (bots[username] && bots[username].bot) {
-    try {
-      bots[username].bot.chat(message);
-      sendToWeb(username, `[Siteden Gönderildi]: ${message}`, 'user-sent');
-      res.json({ success: true });
-    } catch (err) {
-      res.status(500).json({ error: err.message });
-    }
-  } else {
-    res.status(400).json({ error: 'Seçili bot aktif değil!' });
-  }
-});
-
-app.get('/ping', (req, res) => res.send('Bot canlı!'));
-
-const PORT = process.env.PORT || 3000;
+// ==========================================
+// SERVER START
+// ==========================================
 app.listen(PORT, () => {
-  console.log(`Web Sunucusu Aktif: ${PORT}`);
+  addLog(`Gelişmiş Web Dashboard ${PORT} portunda başarıyla başlatıldı!`);
 });
