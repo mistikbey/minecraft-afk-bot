@@ -35,7 +35,7 @@ function sendToWeb(botName, message, type = 'normal') {
   });
 }
 
-// Otomatik Yemek Yeme Fonksiyonu
+// Otomatik Yemek Yeme
 async function checkAndEat(bot, username) {
   if (bot.food !== undefined && bot.food < 16) {
     const foodItem = bot.inventory.items().find(i => FOOD_ITEMS.includes(i.name));
@@ -75,6 +75,7 @@ function createBotInstance(config) {
 
   let chatTimer = null;
   let moveTimer = null;
+  let attackTimer = null;
   let isInitialSpawn = true;
 
   bot.on('spawn', () => {
@@ -121,12 +122,11 @@ function createBotInstance(config) {
     }
   });
 
-  // Durum Değişimi & Oto-Yemek
   bot.on('health', () => {
     checkAndEat(bot, username);
   });
 
-  // Otomatik Yeniden Doğma
+  // Otomatik Respawn
   bot.on('death', () => {
     sendToWeb(username, `[ÖLÜM] Bot öldü! 2 saniye içinde otomatik doğulacak...`, 'error');
     setTimeout(() => {
@@ -144,9 +144,7 @@ function createBotInstance(config) {
 
   bot.on('message', (jsonMsg) => {
     const text = jsonMsg.toString().trim();
-    if (text) {
-      sendToWeb(username, text, 'chat');
-    }
+    if (text) sendToWeb(username, text, 'chat');
   });
 
   bot.on('kicked', (reason) => {
@@ -158,12 +156,11 @@ function createBotInstance(config) {
     sendToWeb(username, `[Sistem] Bağlantı koptu! 10 saniye sonra tekrar bağlanılacak...`, 'error');
     if (chatTimer) clearInterval(chatTimer);
     if (moveTimer) clearInterval(moveTimer);
+    if (attackTimer) clearInterval(attackTimer);
     delete bots[username];
 
     setTimeout(() => {
-      if (!bots[username]) {
-        createBotInstance(config);
-      }
+      if (!bots[username]) createBotInstance(config);
     }, 10000);
   });
 
@@ -171,11 +168,11 @@ function createBotInstance(config) {
     sendToWeb(username, `[Hata] ${err.message}`, 'error');
   });
 
-  bots[username] = { bot, config, chatTimer, moveTimer };
+  bots[username] = { bot, config, chatTimer, moveTimer, attackTimer, isAttacking: false };
   return { success: true };
 }
 
-// Otomatik Varsayılan Bot
+// Varsayılan Bot
 createBotInstance({
   username: 'mistikhanim',
   password: 'salakmustafa',
@@ -190,7 +187,7 @@ app.get('/api/bots', (req, res) => {
   res.json(list);
 });
 
-// API: Canlı Bot Durumu (Can, Açlık, Seviye, Koordinat)
+// API: Canlı Durum & Oyuncu Radarı
 app.get('/api/status/:username', (req, res) => {
   const { username } = req.params;
   if (bots[username] && bots[username].bot) {
@@ -201,15 +198,62 @@ app.get('/api/status/:username', (req, res) => {
       z: Math.round(b.entity.position.z)
     } : { x: 0, y: 0, z: 0 };
 
+    // Yakındaki Oyuncuları Bul (Radar)
+    let nearbyPlayers = [];
+    if (b.entities) {
+      nearbyPlayers = Object.values(b.entities)
+        .filter(e => e.type === 'player' && e.username !== username)
+        .map(e => ({
+          username: e.username,
+          distance: Math.round(b.entity.position.distanceTo(e.position))
+        }))
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 5);
+    }
+
     res.json({
       success: true,
       health: b.health !== undefined ? Math.round(b.health) : 20,
       food: b.food !== undefined ? Math.round(b.food) : 20,
       level: b.experience?.level || 0,
-      pos: pos
+      pos: pos,
+      isAttacking: bots[username].isAttacking,
+      nearbyPlayers: nearbyPlayers
     });
   } else {
     res.status(404).json({ error: 'Bot aktif değil!' });
+  }
+});
+
+// API: Farm / Saldırı Modu
+app.post('/api/toggle-attack', (req, res) => {
+  const { username } = req.body;
+  if (bots[username] && bots[username].bot) {
+    const bData = bots[username];
+    bData.isAttacking = !bData.isAttacking;
+
+    if (bData.isAttacking) {
+      bData.attackTimer = setInterval(() => {
+        if (bots[username]?.bot) {
+          try {
+            const bot = bots[username].bot;
+            const target = bot.nearestEntity(e => (e.type === 'mob' || e.type === 'player') && e.username !== username);
+            if (target && bot.entity.position.distanceTo(target.position) <= 3.8) {
+              bot.attack(target);
+            } else {
+              bot.swingArm('mainhand');
+            }
+          } catch(e) {}
+        }
+      }, 1000);
+      sendToWeb(username, `[Sistem] Farm/Saldırı Modu AÇILDI ⚔️`, 'system');
+    } else {
+      if (bData.attackTimer) clearInterval(bData.attackTimer);
+      sendToWeb(username, `[Sistem] Farm/Saldırı Modu KAPATILDI 🛑`, 'system');
+    }
+    res.json({ success: true, isAttacking: bData.isAttacking });
+  } else {
+    res.status(400).json({ error: 'Bot aktif değil!' });
   }
 });
 
@@ -217,9 +261,8 @@ app.get('/api/inventory/:username', (req, res) => {
   const { username } = req.params;
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
-    if (!botInstance.inventory) {
-      return res.status(400).json({ error: 'Envanter henüz yüklenemedi!' });
-    }
+    if (!botInstance.inventory) return res.status(400).json({ error: 'Envanter henüz yüklenemedi!' });
+    
     const items = botInstance.inventory.items().map(item => ({
       slot: item.slot,
       name: item.name,
@@ -228,7 +271,7 @@ app.get('/api/inventory/:username', (req, res) => {
     }));
     res.json({ success: true, items });
   } else {
-    res.status(404).json({ error: 'Bot oyunda veya aktif değil!' });
+    res.status(404).json({ error: 'Bot aktif değil!' });
   }
 });
 
@@ -255,7 +298,7 @@ app.post('/api/drop-item', async (req, res) => {
         sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
         res.json({ success: true });
       } catch (err2) {
-        res.status(500).json({ error: 'Eşya atılamadı: ' + err2.message });
+        res.status(500).json({ error: 'Eşya atılamadı!' });
       }
     }
   } else {
@@ -278,17 +321,13 @@ app.post('/api/drop-all', async (req, res) => {
 
     try {
       for (const item of items) {
-        try {
-          await botInstance.tossStack(item);
-        } catch (e) {
-          await botInstance.clickWindow(item.slot, 1, 4);
-        }
+        try { await botInstance.tossStack(item); } catch (e) { await botInstance.clickWindow(item.slot, 1, 4); }
         await sleep(350);
       }
       sendToWeb(username, `[Envanter] Tüm eşyalar yere atıldı!`, 'system');
       res.json({ success: true });
     } catch (err) {
-      res.status(500).json({ error: 'Eşyalar atılırken hata: ' + err.message });
+      res.status(500).json({ error: 'Eşyalar atılamadı!' });
     }
   } else {
     res.status(400).json({ error: 'Bot aktif değil!' });
@@ -297,9 +336,7 @@ app.post('/api/drop-all', async (req, res) => {
 
 app.post('/api/add-bot', (req, res) => {
   const { username, password, host, port, version, autoChatMsg } = req.body;
-  if (!username) {
-    return res.status(400).json({ error: 'Kullanıcı adı gerekli!' });
-  }
+  if (!username) return res.status(400).json({ error: 'Kullanıcı adı gerekli!' });
 
   const result = createBotInstance({
     username,
@@ -323,6 +360,7 @@ app.post('/api/remove-bot', (req, res) => {
     try {
       if (bots[username].chatTimer) clearInterval(bots[username].chatTimer);
       if (bots[username].moveTimer) clearInterval(bots[username].moveTimer);
+      if (bots[username].attackTimer) clearInterval(bots[username].attackTimer);
       bots[username].bot.quit();
     } catch(e) {}
     delete bots[username];
