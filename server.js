@@ -8,7 +8,6 @@ app.use(express.static('public'));
 const bots = {}; 
 let webClients = [];
 
-// Bekleme Fonksiyonu
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 // SSE - Canlı Chat Akışı
@@ -46,7 +45,8 @@ function createBotInstance(config) {
       port: parseInt(port) || 25565,
       username: username,
       auth: 'offline',
-      version: version || '1.20.1'
+      version: version || '1.20.1',
+      checkTimeoutInterval: 30 * 1000 // 30 sn sessiz kalan baglantiyi kopmus say
     });
   } catch (err) {
     sendToWeb(username, `[Hata] Bot başlatılamadı: ${err.message}`, 'error');
@@ -55,36 +55,55 @@ function createBotInstance(config) {
 
   let chatTimer = null;
   let moveTimer = null;
+  let isInitialSpawn = true;
 
   bot.on('spawn', () => {
-    sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları yürütülüyor...`, 'system');
+    // Sadece ilk oyuna girişte giriş komutlarını çalıştır (her ışınlanmada tekrar çalışmasın)
+    if (isInitialSpawn) {
+      isInitialSpawn = false;
+      sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları başlatılıyor...`, 'system');
 
-    if (password) {
-      setTimeout(() => { if (bots[username]?.bot) bot.chat(`/login ${password}`); }, 4000);
+      if (password) {
+        setTimeout(() => { if (bots[username]?.bot) bot.chat(`/login ${password}`); }, 4000);
+      }
+      setTimeout(() => { if (bots[username]?.bot) bot.chat('/skyblock'); }, 15000);
+      setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
+      setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
+
+      // OTO-CHAT (3 Dakikada Bir) - Bağlantı Kontrollü
+      if (chatTimer) clearInterval(chatTimer);
+      chatTimer = setInterval(() => {
+        if (bots[username]?.bot) {
+          const b = bots[username].bot;
+          // Botun gerçekten oyunda ve paket alıp verebilir durumda olduğunu doğrula
+          if (b._client && b._client.state === 'play' && autoChatMsg) {
+            try {
+              b.chat(autoChatMsg);
+              sendToWeb(username, `[Oto-Chat] AFK Yenileme: ${autoChatMsg}`, 'system');
+            } catch (e) {
+              sendToWeb(username, `[Oto-Chat Hata]: ${e.message}`, 'error');
+            }
+          } else {
+            // Bağlantı koptu ama event tetiklenmediyse botu resetle
+            sendToWeb(username, `[Sistem] Bağlantı dondu, bot yeniden başlatılıyor...`, 'error');
+            try { b.end(); } catch(e){}
+          }
+        }
+      }, 180000);
+
+      // Fiziksel Hareket (15 Saniyede Bir)
+      if (moveTimer) clearInterval(moveTimer);
+      moveTimer = setInterval(() => {
+        if (bots[username]?.bot && bot.entity) {
+          try {
+            bot.setControlState('jump', true);
+            setTimeout(() => { if (bots[username]?.bot) bot.setControlState('jump', false); }, 500);
+            const yaw = (bot.entity.yaw || 0) + 0.5;
+            bot.look(yaw, bot.entity.pitch || 0, true);
+          } catch(e) {}
+        }
+      }, 15000);
     }
-    setTimeout(() => { if (bots[username]?.bot) bot.chat('/skyblock'); }, 15000);
-    setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
-    setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
-
-    if (chatTimer) clearInterval(chatTimer);
-    chatTimer = setInterval(() => {
-      if (bots[username]?.bot && autoChatMsg) {
-        try {
-          bot.chat(autoChatMsg);
-          sendToWeb(username, `[Oto-Chat] AFK Yenileme: ${autoChatMsg}`, 'system');
-        } catch (e) {}
-      }
-    }, 180000);
-
-    if (moveTimer) clearInterval(moveTimer);
-    moveTimer = setInterval(() => {
-      if (bots[username]?.bot && bot.entity) {
-        bot.setControlState('jump', true);
-        setTimeout(() => { if (bots[username]?.bot) bot.setControlState('jump', false); }, 500);
-        const yaw = (bot.entity.yaw || 0) + 0.5;
-        bot.look(yaw, bot.entity.pitch || 0, true);
-      }
-    }, 15000);
   });
 
   bot.on('message', (jsonMsg) => {
@@ -135,7 +154,6 @@ app.get('/api/bots', (req, res) => {
   res.json(list);
 });
 
-// API: Envanteri Getir
 app.get('/api/inventory/:username', (req, res) => {
   const { username } = req.params;
   if (bots[username] && bots[username].bot) {
@@ -155,13 +173,11 @@ app.get('/api/inventory/:username', (req, res) => {
   }
 });
 
-// API: Tek Eşya At
 app.post('/api/drop-item', async (req, res) => {
   const { username, slot } = req.body;
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
 
-    // Arayüz/GUI menüsü açıksa kapat
     if (botInstance.currentWindow) {
       try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
       await sleep(300);
@@ -176,7 +192,6 @@ app.post('/api/drop-item', async (req, res) => {
       res.json({ success: true });
     } catch (err) {
       try {
-        // Alternatif drop yöntemi (Mode 4 = Drop Ctrl+Q)
         await botInstance.clickWindow(slot, 1, 4);
         sendToWeb(username, `[Envanter] ${item.displayName || item.name} yere atıldı.`, 'system');
         res.json({ success: true });
@@ -189,13 +204,11 @@ app.post('/api/drop-item', async (req, res) => {
   }
 });
 
-// API: Tüm Envanteri Yere At
 app.post('/api/drop-all', async (req, res) => {
   const { username } = req.body;
   if (bots[username] && bots[username].bot) {
     const botInstance = bots[username].bot;
 
-    // Arayüz/GUI menüsü açıksa kapat
     if (botInstance.currentWindow) {
       try { botInstance.closeWindow(botInstance.currentWindow); } catch(e) {}
       await sleep(300);
@@ -211,7 +224,7 @@ app.post('/api/drop-all', async (req, res) => {
         } catch (e) {
           await botInstance.clickWindow(item.slot, 1, 4);
         }
-        await sleep(350); // Sunucu korumasına takılmamak için 350ms bekleme
+        await sleep(350);
       }
       sendToWeb(username, `[Envanter] Tüm eşyalar yere atıldı!`, 'system');
       res.json({ success: true });
@@ -276,6 +289,7 @@ app.post('/api/send-chat', (req, res) => {
   }
 });
 
+// Render için Ping
 app.get('/ping', (req, res) => res.send('Bot canlı!'));
 
 const PORT = process.env.PORT || 3000;
