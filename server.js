@@ -10,6 +10,12 @@ let webClients = [];
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+// Otomatik Yenecek Yemek Listesi
+const FOOD_ITEMS = [
+  'cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton',
+  'cooked_salmon', 'cooked_cod', 'bread', 'apple', 'golden_apple', 'baked_potato'
+];
+
 // SSE - Canlı Chat Akışı
 app.get('/api/chat-stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -29,6 +35,20 @@ function sendToWeb(botName, message, type = 'normal') {
   });
 }
 
+// Otomatik Yemek Yeme Fonksiyonu
+async function checkAndEat(bot, username) {
+  if (bot.food !== undefined && bot.food < 16) {
+    const foodItem = bot.inventory.items().find(i => FOOD_ITEMS.includes(i.name));
+    if (foodItem) {
+      try {
+        await bot.equip(foodItem, 'hand');
+        await bot.consume();
+        sendToWeb(username, `[Oto-Yemek] ${foodItem.displayName || foodItem.name} yendi! (Açlık: ${bot.food}/20)`, 'system');
+      } catch (e) {}
+    }
+  }
+}
+
 function createBotInstance(config) {
   const { username, host, port, password, version, autoChatMsg } = config;
 
@@ -46,7 +66,7 @@ function createBotInstance(config) {
       username: username,
       auth: 'offline',
       version: version || '1.20.1',
-      checkTimeoutInterval: 30 * 1000 // 30 sn sessiz kalan baglantiyi kopmus say
+      checkTimeoutInterval: 30 * 1000
     });
   } catch (err) {
     sendToWeb(username, `[Hata] Bot başlatılamadı: ${err.message}`, 'error');
@@ -58,7 +78,6 @@ function createBotInstance(config) {
   let isInitialSpawn = true;
 
   bot.on('spawn', () => {
-    // Sadece ilk oyuna girişte giriş komutlarını çalıştır (her ışınlanmada tekrar çalışmasın)
     if (isInitialSpawn) {
       isInitialSpawn = false;
       sendToWeb(username, `[Sistem] Oyuna girildi! Giriş komutları başlatılıyor...`, 'system');
@@ -70,28 +89,24 @@ function createBotInstance(config) {
       setTimeout(() => { if (bots[username]?.bot) bot.chat('/is join'); }, 26000);
       setTimeout(() => { if (bots[username]?.bot) bot.chat('/is go'); }, 38000);
 
-      // OTO-CHAT (3 Dakikada Bir) - Bağlantı Kontrollü
+      // Oto AFK Chat (3 Dakikada Bir)
       if (chatTimer) clearInterval(chatTimer);
       chatTimer = setInterval(() => {
         if (bots[username]?.bot) {
           const b = bots[username].bot;
-          // Botun gerçekten oyunda ve paket alıp verebilir durumda olduğunu doğrula
           if (b._client && b._client.state === 'play' && autoChatMsg) {
             try {
               b.chat(autoChatMsg);
               sendToWeb(username, `[Oto-Chat] AFK Yenileme: ${autoChatMsg}`, 'system');
-            } catch (e) {
-              sendToWeb(username, `[Oto-Chat Hata]: ${e.message}`, 'error');
-            }
+            } catch (e) {}
           } else {
-            // Bağlantı koptu ama event tetiklenmediyse botu resetle
             sendToWeb(username, `[Sistem] Bağlantı dondu, bot yeniden başlatılıyor...`, 'error');
             try { b.end(); } catch(e){}
           }
         }
       }, 180000);
 
-      // Fiziksel Hareket (15 Saniyede Bir)
+      // Zıplama & Dönme Anti-AFK (15 Saniyede Bir)
       if (moveTimer) clearInterval(moveTimer);
       moveTimer = setInterval(() => {
         if (bots[username]?.bot && bot.entity) {
@@ -104,6 +119,27 @@ function createBotInstance(config) {
         }
       }, 15000);
     }
+  });
+
+  // Durum Değişimi & Oto-Yemek
+  bot.on('health', () => {
+    checkAndEat(bot, username);
+  });
+
+  // Otomatik Yeniden Doğma
+  bot.on('death', () => {
+    sendToWeb(username, `[ÖLÜM] Bot öldü! 2 saniye içinde otomatik doğulacak...`, 'error');
+    setTimeout(() => {
+      if (bots[username]?.bot) {
+        try {
+          bots[username].bot.respawn();
+          sendToWeb(username, `[Sistem] Yeniden doğuldu! Adaya dönülüyor...`, 'system');
+          setTimeout(() => {
+            if (bots[username]?.bot) bots[username].bot.chat('/is go');
+          }, 3000);
+        } catch(e) {}
+      }
+    }, 2000);
   });
 
   bot.on('message', (jsonMsg) => {
@@ -139,7 +175,7 @@ function createBotInstance(config) {
   return { success: true };
 }
 
-// Varsayılan Bot
+// Otomatik Varsayılan Bot
 createBotInstance({
   username: 'mistikhanim',
   password: 'salakmustafa',
@@ -152,6 +188,29 @@ createBotInstance({
 app.get('/api/bots', (req, res) => {
   const list = Object.keys(bots).map(name => ({ username: name }));
   res.json(list);
+});
+
+// API: Canlı Bot Durumu (Can, Açlık, Seviye, Koordinat)
+app.get('/api/status/:username', (req, res) => {
+  const { username } = req.params;
+  if (bots[username] && bots[username].bot) {
+    const b = bots[username].bot;
+    const pos = b.entity ? {
+      x: Math.round(b.entity.position.x),
+      y: Math.round(b.entity.position.y),
+      z: Math.round(b.entity.position.z)
+    } : { x: 0, y: 0, z: 0 };
+
+    res.json({
+      success: true,
+      health: b.health !== undefined ? Math.round(b.health) : 20,
+      food: b.food !== undefined ? Math.round(b.food) : 20,
+      level: b.experience?.level || 0,
+      pos: pos
+    });
+  } else {
+    res.status(404).json({ error: 'Bot aktif değil!' });
+  }
 });
 
 app.get('/api/inventory/:username', (req, res) => {
@@ -289,7 +348,6 @@ app.post('/api/send-chat', (req, res) => {
   }
 });
 
-// Render için Ping
 app.get('/ping', (req, res) => res.send('Bot canlı!'));
 
 const PORT = process.env.PORT || 3000;
