@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <title>Multi-Bot Minecraft Pro Kontrol Paneli</title>
+  <title>Minecraft Pro Ultimate Kontrol Paneli</title>
   <style>
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -21,7 +21,7 @@
       flex-direction: column;
       gap: 20px;
       width: 100%;
-      max-width: 700px;
+      max-width: 750px;
     }
     .card {
       background: #1e1e2e;
@@ -66,10 +66,31 @@
       color: #f9e2af;
     }
 
+    /* RADAR PANELİ */
+    .radar-box {
+      background: #181825;
+      border: 1px solid #45475a;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 0.85em;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .player-chip {
+      background: #313244;
+      border: 1px solid #89b4fa;
+      color: #89b4fa;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-weight: bold;
+    }
+
     /* MAKRO BUTONLAR */
     .macro-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
       gap: 8px;
     }
     .btn-macro {
@@ -88,7 +109,7 @@
       background-color: #181825;
       border: 1px solid #45475a;
       border-radius: 8px;
-      height: 260px;
+      height: 250px;
       padding: 12px;
       overflow-y: auto;
       font-family: 'Courier New', Courier, monospace;
@@ -129,9 +150,7 @@
       font-size: 0.9em;
       outline: none;
     }
-    input:focus, select:focus {
-      border-color: #89b4fa;
-    }
+    input:focus, select:focus { border-color: #89b4fa; }
     button {
       background-color: #a6e3a1;
       color: #11111b;
@@ -144,8 +163,15 @@
     .btn-danger:hover { background-color: #eba0ac; }
     .btn-secondary { background-color: #89b4fa; color: #11111b; }
     .btn-secondary:hover { background-color: #b4befe; }
+    .btn-attack { background-color: #f9e2af; color: #11111b; }
+    .btn-attack.active { background-color: #f38ba8; color: #11111b; animation: pulse 1.5s infinite; }
     .btn-drop { background-color: #fab387; color: #11111b; padding: 4px 8px; font-size: 0.8em; margin-top: 4px; }
-    .btn-drop:hover { background-color: #f9e2af; }
+    
+    @keyframes pulse {
+      0% { opacity: 1; }
+      50% { opacity: 0.6; }
+      100% { opacity: 1; }
+    }
 
     .form-grid {
       display: grid;
@@ -176,23 +202,13 @@
       align-items: center;
       gap: 4px;
     }
-    .inv-item-name {
-      color: #cdd6f4;
-      font-size: 0.8em;
-      font-weight: bold;
-      word-break: break-word;
-    }
-    .inv-item-count {
-      color: #a6e3a1;
-      font-size: 0.85em;
-      font-weight: bold;
-    }
+    .inv-item-name { color: #cdd6f4; font-size: 0.8em; font-weight: bold; word-break: break-word; }
+    .inv-item-count { color: #a6e3a1; font-size: 0.85em; font-weight: bold; }
   </style>
 </head>
 <body>
 
   <div class="container">
-    <!-- CANLI CHAT VE BOT DURUM PANELİ -->
     <div class="card">
       <h2>🤖 Multi-Bot Canlı Panel</h2>
       
@@ -216,6 +232,14 @@
         </div>
       </div>
 
+      <!-- OYUNCU RADARI -->
+      <div class="radar-box">
+        <span style="color: #a6adc8; font-weight: bold;">📡 Yakındaki Oyuncular:</span>
+        <div id="radar-list" style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <span style="color: #6c7086;">Kimse yok</span>
+        </div>
+      </div>
+
       <div id="chat-box">
         <div class="msg system">[Sistem] Canlı chat akışı başlatıldı...</div>
       </div>
@@ -229,12 +253,19 @@
       </div>
 
       <!-- HIZLI MAKRO BUTONLARI -->
-      <div class="macro-grid">
+      <div class="macro-grid" id="macro-container">
         <button class="btn-macro" onclick="sendQuickCmd('/is go')">🏝️ Adaya Git</button>
         <button class="btn-macro" onclick="sendQuickCmd('/is home')">🏠 Ada Evi</button>
-        <button class="btn-macro" onclick="sendQuickCmd('/bal')">💰 Bakiyem</button>
+        <button class="btn-macro" onclick="sendQuickCmd('/balance')">💰 Bakiyem</button>
         <button class="btn-macro" onclick="sendQuickCmd('/spawn')">📍 Spawn</button>
         <button class="btn-macro" onclick="sendQuickCmd('/is top')">👑 Top 10</button>
+        <button class="btn-attack" id="attack-toggle-btn" onclick="toggleAttack()">⚔️ Farm Modu</button>
+      </div>
+
+      <!-- DİNAMİK ÖZEL MAKRO EKLEME -->
+      <div class="row" style="margin-top: 4px;">
+        <input type="text" id="custom-cmd-input" placeholder="Örn: /warp pazar" style="flex: 1;" />
+        <button onclick="addCustomMacro()" class="btn-secondary" style="font-size: 0.85em;">+ Hızlı Buton Ekle</button>
       </div>
     </div>
 
@@ -276,6 +307,8 @@
     const inventoryBox = document.getElementById('inventory-box');
     const refreshInvBtn = document.getElementById('refresh-inv-btn');
     const dropAllBtn = document.getElementById('drop-all-btn');
+    const attackBtn = document.getElementById('attack-toggle-btn');
+    const radarList = document.getElementById('radar-list');
 
     async function loadBotList() {
       try {
@@ -301,7 +334,7 @@
 
     loadBotList();
 
-    // SSE Canlı Akış
+    // SSE Canlı Chat Akışı
     const eventSource = new EventSource('/api/chat-stream');
 
     eventSource.onmessage = function(event) {
@@ -323,7 +356,7 @@
       loadBotList();
     };
 
-    // Canlı Bot Durumunu Güncelle (Her 2 saniyede bir)
+    // Canlı Bot Durumunu Güncelle (Her 2 Saniyede Bir)
     async function updateBotStatus() {
       const botName = activeBotSelect.value;
       if (!botName) return;
@@ -336,13 +369,61 @@
           document.getElementById('val-food').textContent = `🍗 ${data.food}`;
           document.getElementById('val-level').textContent = `⭐ ${data.level}`;
           document.getElementById('val-pos').textContent = `${data.pos.x}, ${data.pos.y}, ${data.pos.z}`;
+
+          // Farm Modu Butonu Görünümü
+          if (data.isAttacking) {
+            attackBtn.classList.add('active');
+            attackBtn.textContent = '⚔️ Farm Açık (Durdur)';
+          } else {
+            attackBtn.classList.remove('active');
+            attackBtn.textContent = '⚔️ Farm Modu';
+          }
+
+          // Oyuncu Radarı Güncelleme
+          if (data.nearbyPlayers && data.nearbyPlayers.length > 0) {
+            radarList.innerHTML = data.nearbyPlayers.map(p => 
+              `<span class="player-chip">👤 ${p.username} (${p.distance}m)</span>`
+            ).join('');
+          } else {
+            radarList.innerHTML = '<span style="color: #6c7086;">Yakında oyuncu yok</span>';
+          }
         }
       } catch(e) {}
     }
 
     setInterval(updateBotStatus, 2000);
 
-    // Hızlı Komut Gönder
+    // Farm / Saldırı Modunu Aç/Kapat
+    async function toggleAttack() {
+      const botName = activeBotSelect.value;
+      if (!botName) return alert('Lütfen önce bir bot seçin!');
+
+      const res = await fetch('/api/toggle-attack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: botName })
+      });
+
+      if (res.ok) {
+        updateBotStatus();
+      }
+    }
+
+    // Dinamik Makro Butonu Ekleme
+    function addCustomMacro() {
+      const input = document.getElementById('custom-cmd-input');
+      const cmd = input.value.trim();
+      if (!cmd) return alert('Lütfen bir komut girin!');
+
+      const btn = document.createElement('button');
+      btn.className = 'btn-macro';
+      btn.textContent = `⚡ ${cmd}`;
+      btn.onclick = () => sendQuickCmd(cmd);
+
+      document.getElementById('macro-container').appendChild(btn);
+      input.value = '';
+    }
+
     async function sendQuickCmd(cmd) {
       const botName = activeBotSelect.value;
       if (!botName) return alert('Lütfen önce bir bot seçin!');
@@ -354,7 +435,6 @@
       });
     }
 
-    // Envanteri Getir
     async function fetchInventory() {
       const botName = activeBotSelect.value;
       if (!botName) return alert('Lütfen önce bir bot seçin!');
@@ -390,7 +470,6 @@
       }
     }
 
-    // Tekli Eşya At
     async function dropSingleItem(botName, slot) {
       const res = await fetch('/api/drop-item', {
         method: 'POST',
@@ -398,15 +477,9 @@
         body: JSON.stringify({ username: botName, slot })
       });
 
-      if (res.ok) {
-        setTimeout(fetchInventory, 400);
-      } else {
-        const err = await res.json();
-        alert(err.error || 'Eşya atılamadı!');
-      }
+      if (res.ok) setTimeout(fetchInventory, 400);
     }
 
-    // Tüm Eşyaları At
     dropAllBtn.addEventListener('click', async () => {
       const botName = activeBotSelect.value;
       if (!botName) return alert('Lütfen önce bir bot seçin!');
@@ -419,12 +492,7 @@
         body: JSON.stringify({ username: botName })
       });
 
-      if (res.ok) {
-        setTimeout(fetchInventory, 800);
-      } else {
-        const err = await res.json();
-        alert(err.error || 'Eşyalar atılamadı!');
-      }
+      if (res.ok) setTimeout(fetchInventory, 800);
     });
 
     refreshInvBtn.addEventListener('click', fetchInventory);
@@ -448,12 +516,7 @@
         body: JSON.stringify({ username: botName, message: msg })
       });
 
-      if (res.ok) {
-        messageInput.value = '';
-      } else {
-        const err = await res.json();
-        alert(err.error || 'Hata oluştu!');
-      }
+      if (res.ok) messageInput.value = '';
     });
 
     document.getElementById('add-bot-btn').addEventListener('click', async () => {
@@ -493,10 +556,7 @@
         body: JSON.stringify({ username: botName })
       });
 
-      if (res.ok) {
-        loadBotList();
-        inventoryBox.innerHTML = '<span style="color: #6c7086; grid-column: 1 / -1; text-align: center;">Bir bot seçip "Envanteri Yenile" butonuna basın.</span>';
-      }
+      if (res.ok) loadBotList();
     });
   </script>
 </body>
